@@ -1,5 +1,12 @@
 {
+  "scripts": {
+    "test:sovereign": "node --test 'tools/sovereign/test/*.test.js'",
+    "playtest:getaway": "node tools/getaway-playtest/run.js"
+  },
   "dependencies": {
     "firebase": "^13.2.0"
+  },
+  "devDependencies": {
+    "firebase-admin": "^14.5.1"
   }
 }
