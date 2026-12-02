@@ -68,6 +68,7 @@ Browser games for students, hosted on GitHub Pages. Plain HTML, CSS, and JavaScr
 | Rift Runner (flagship) | Arcade | Three.js tunnel runner: 6 worlds of campaign levels, 6 runners, endless mode |
 | Wisp Wardens (flagship) | Strategy | Tower defense: 8 towers with 2 upgrade paths to tier 4, 8 maps, layered wisps, Endless |
 | Last Lantern (flagship) | Shooter | Survivor: 8 weapons with evolutions, 4 stages, 6 keepers, meta upgrades, 15-minute dawn win then Endless |
+| Beast Arena | Fighting | Real-time creature duels: 8 original beasts with 3 evolution stages each, mouse aim, dash, clashing beams, Duel, Free-for-all and an 8-bout League |
 | Petal Patrol (flagship) | Strategy | Lane defense: 30 levels in 3 worlds, 13 plants, Mud Giant bosses, Survival |
 | Speck Spire (flagship) | Platformer | Precision climb: 54 rooms in 6 zones, boss gauntlets, stars, speed and death-count bonus |
 | Crown Clash (flagship) | Fighting | Platform fighter: 6 fighters, 5 stages, 8-fight ladder, Endless Gauntlet, local 2P versus |
