@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#151a2b"/><stop offset="1" stop-color="#07080c"/></linearGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#bg)"/>
+  <path d="M-10 168 C60 120 120 150 190 112 S290 92 340 60" stroke="#ccff00" stroke-opacity=".5" stroke-width="10" fill="none" stroke-linecap="round"/>
+  <path d="M-10 168 C60 120 120 150 190 112 S290 92 340 60" stroke="#ffffff" stroke-opacity=".25" stroke-width="1.5" stroke-dasharray="8 10" fill="none"/>
+  <path d="M120 112 L160 40 L200 112" stroke="#ffb020" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M126 128 C148 116 172 116 194 128" stroke="#ffb020" stroke-opacity=".55" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <text x="160" y="170" text-anchor="middle" font-family="system-ui,Segoe UI,Arial,sans-serif" font-weight="800" font-size="22" letter-spacing="3" fill="#f4f6fb">APEX GP SIM</text>
+</svg>

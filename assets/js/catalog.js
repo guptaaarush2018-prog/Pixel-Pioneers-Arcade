@@ -30,6 +30,15 @@ window.CATALOG = [
     online: 'live',
   },
   {
+    id: 'apex-gp-sim',
+    title: 'Apex GP Sim',
+    genre: 'Racing',
+    desc: 'A full 3D racing simulator in your browser: a port of the open-source LibreCorsa with 500 Hz physics, 35 circuits and 15 cars, a live in-game tutorial that teaches you to race, and a lap-time leaderboard. Ported with credit to LibreCorsa and Alp Yalay.',
+    url: 'https://plzgimmeaname.github.io/apex-gp-sim/',
+    thumb: 'assets/thumbs/apex-gp-sim.svg',
+    by: 'LibreCorsa port ↗',
+  },
+  {
     id: 'getaway-city',
     title: 'Getaway City',
     genre: 'Open World',
