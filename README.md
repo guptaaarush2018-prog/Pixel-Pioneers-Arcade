@@ -8,6 +8,7 @@ Browser games for students, hosted on GitHub Pages. Plain HTML, CSS, and JavaScr
 | --- | --- | --- |
 | Stickman Evolution: The 95th | Fighting | Linked from the hub; hosted at [pixel-pioneers-studios.github.io/Stickman-Battles](https://pixel-pioneers-studios.github.io/Stickman-Battles/) |
 | Paintball Arena | Fighting (platform shooter) | Linked from the hub; hosted at [plzgimmeaname.github.io/paintball-web](https://plzgimmeaname.github.io/paintball-web/) |
+| Apex GP Sim | Racing (a 3D simulator: a port of the open-source [LibreCorsa](https://librecorsa.org) with 35 circuits, 15 cars, a live in-game tutorial and a lap-time board) | Linked from the hub; hosted at [plzgimmeaname.github.io/apex-gp-sim](https://plzgimmeaname.github.io/apex-gp-sim/) |
 | Getaway City | Open world (a big 3D city with a chase camera, or a top-down Classic view; on foot or in any car: six heists with alarms and wanted chases up to eight stars, riot vans and a helicopter, taxi shifts, pizza runs, a street race, 30 stunt ramps, 120 hidden packages, a car dealer, perks, day and night; progress saves, the score is lifetime earnings) | Live free roam with a friend: same city, your own save and police; meet up, bump cars, race each other to a finish line |
 | Block Frontier | Sandbox (first-person block world in WebGL on a generated island: caves and ore veins, mining tiers, 22 crafting recipes, glooms at night, a saved world; Survival scores expedition points, Creative lets you fly) | Live co-op: bring a friend into your world (the host's world is shared; the guest's own world stays saved) |
 | Zap Arena | Shooter (first-person laser tag in WebGL against five bots: bunny hops, air strafing, slides and jump pads, three blasters, two arenas, three bot levels) | Live 1v1 (first to 15), online duel against bots |
@@ -68,6 +69,7 @@ Browser games for students, hosted on GitHub Pages. Plain HTML, CSS, and JavaScr
 | Rift Runner (flagship) | Arcade | Three.js tunnel runner: 6 worlds of campaign levels, 6 runners, endless mode |
 | Wisp Wardens (flagship) | Strategy | Tower defense: 8 towers with 2 upgrade paths to tier 4, 8 maps, layered wisps, Endless |
 | Last Lantern (flagship) | Shooter | Survivor: 8 weapons with evolutions, 4 stages, 6 keepers, meta upgrades, 15-minute dawn win then Endless |
+| Beast Arena | Fighting | Real-time creature duels: 8 original beasts with 3 evolution stages each, mouse aim, dash, clashing beams, Duel, Free-for-all and an 8-bout League |
 | Petal Patrol (flagship) | Strategy | Lane defense: 30 levels in 3 worlds, 13 plants, Mud Giant bosses, Survival |
 | Speck Spire (flagship) | Platformer | Precision climb: 54 rooms in 6 zones, boss gauntlets, stars, speed and death-count bonus |
 | Crown Clash (flagship) | Fighting | Platform fighter: 6 fighters, 5 stages, 8-fight ladder, Endless Gauntlet, local 2P versus |
