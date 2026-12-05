@@ -25,7 +25,7 @@
   const PLACE_POINTS = [1000, 600, 400, 200];
   const MARGIN = 160;        // world drawn around the field, for the follow camera
   const LAYER_SCALE = 2;     // resolution of the pre-drawn track layer
-  const D = RacerData, A = RacerArt, S = RacerSound;
+  const D = RacerData, A = RacerArt, S = RacerSound, Share = RacerShare;
   const RIVAL_PACE = [1, 0.97, 0.94];
   // For testing: #autopilot drives your car for you, and nothing it does is posted online.
   const AUTOPILOT = location.hash === '#autopilot';
@@ -114,14 +114,26 @@
   // Your own tracks from the builder live in localStorage. Old saves stored a grass colour.
   const OLD_GRASS = ['#2d5f3a', '#3a5a2c', '#8a6a45', '#b8935a', '#c3d3dd', '#1d2540'];
   const customTracks = () => Arcade.load('tracks', []).map(t => ({
-    ...t, custom: true, theme: t.theme || D.THEMES[Math.max(0, OLD_GRASS.indexOf(t.grass))].id,
+    ...t, custom: true, items: t.items || [], theme: t.theme || D.THEMES[Math.max(0, OLD_GRASS.indexOf(t.grass))].id,
   }));
   const findTrack = id => D.trackById(id) || customTracks().find(t => t.id === id);
+  // The layout as a share code would carry it (no id, no records).
+  const layoutOf = t => ({ name: t.name, theme: t.theme, points: t.points, items: t.items || [] });
+  const findBySig = sig => customTracks().find(t => Share.trackSig(layoutOf(t)) === sig);
+  // Names and track titles that arrive in codes go through the arcade's chat filter.
+  const safeName = (s, fallback) => (typeof Filter !== 'undefined' ? Filter.check(String(s || '').slice(0, 24), 24).text : String(s || '').slice(0, 24)) || fallback;
 
   // Records: best lap and best race time per track (race times per lap count).
   const lapKey = id => 'lap:' + id;
   const timeKey = (id, laps) => laps === 3 ? 'time:' + id : `time:${id}:${laps}`;
   const ghostKey = (id, laps) => laps === 3 ? 'ghost:' + id : `ghost:${id}:${laps}`;
+  // Your best single lap on each track, as a ghost you can share as a code. 'ghost:' keys stay
+  // on this device (they're too big to back up to the account).
+  const lapGhostKey = id => 'ghost:lap:' + id;
+  // Ghosts pasted in from friends' codes: [{ key, track, name, skin, time, lap, code, t }].
+  const GHOST_BOX = 'ghost:box';
+  const ghostBox = () => Arcade.load(GHOST_BOX, []);
+  const boxFor = trackId => ghostBox().filter(g => g.track === trackId).sort((a, b) => a.time - b.time);
   // Which ghost a time trial races: 'world', 'mine', or a friend's id.
   let ghostPick = Arcade.load('racer:ghostPick', 'world');
   // World leaderboards store "higher is better", so lap times go in as 10,000,000 minus milliseconds.
@@ -131,41 +143,8 @@
 
   // ---------- Track geometry ----------
 
-  // Smooth closed curve through the control points, resampled to evenly spaced points.
-  function buildPath(points) {
-    const raw = [];
-    const n = points.length;
-    for (let i = 0; i < n; i++) {
-      const p0 = points[(i - 1 + n) % n], p1 = points[i], p2 = points[(i + 1) % n], p3 = points[(i + 2) % n];
-      for (let s = 0; s < 24; s++) {
-        const t = s / 24, t2 = t * t, t3 = t2 * t;
-        raw.push({
-          x: 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
-          y: 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
-        });
-      }
-    }
-    const out = [raw[0]];
-    let carry = 0, total = 0;
-    for (let i = 1; i <= raw.length; i++) {
-      const a = raw[i - 1], b = raw[i % raw.length];
-      const seg = Math.hypot(b.x - a.x, b.y - a.y);
-      total += seg;
-      let along = STEP - carry;
-      while (along <= seg) {
-        const t = along / seg;
-        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-        along += STEP;
-      }
-      carry = seg - (along - STEP);
-    }
-    if (Math.hypot(out[out.length - 1].x - out[0].x, out[out.length - 1].y - out[0].y) < STEP / 2) out.pop();
-    for (let i = 0; i < out.length; i++) {
-      const a = out[(i - 1 + out.length) % out.length], b = out[(i + 1) % out.length];
-      out[i].a = Math.atan2(b.y - a.y, b.x - a.x);
-    }
-    return { path: out, length: total };
-  }
+  // Track geometry and the handling live in core.js (shared with the Sovereign trainer).
+  const { buildPath, radii, checkTrack } = RacerCore;
 
   const pathCache = new Map();
   function pathOf(t) {
@@ -174,70 +153,10 @@
     return pathCache.get(key);
   }
 
-  // Radius of the curve at each point, measured across a few neighbours either side.
-  function radii(p) {
-    const n = p.length, k = 3, out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const a = p[(i - k + n) % n], b = p[i], c = p[(i + k) % n];
-      const turn = Math.abs(angleDiff(Math.atan2(c.y - b.y, c.x - b.x), Math.atan2(b.y - a.y, b.x - a.x)));
-      const arc = Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(c.x - b.x, c.y - b.y);
-      out[i] = turn > 1e-4 ? arc / turn : Infinity;
-    }
-    return out;
-  }
-
-  // Works out whether a layout can be raced, and where the trouble spots are so the editor can mark them.
-  function checkTrack(points) {
-    if (points.length < 3) return { ok: false, msg: 'Tap to place corners in driving order', bad: [], path: null };
-    const { path: p, length } = buildPath(points);
-    const n = p.length, bad = [], edge = TRACK_W / 2 + 6;
-    let msg = '';
-    const flag = (pt, why) => { bad.push(pt); msg ||= why; };
-    p.forEach(pt => { if (pt.x < edge || pt.x > W - edge || pt.y < edge || pt.y > H - edge) flag(pt, 'Keep the track inside the field'); });
-    radii(p).forEach((r, i) => { if (r < 35) flag(p[i], 'A corner is too tight to drive'); });
-    // Points far apart along the track must also be far apart on screen, or the road overlaps itself.
-    const apart = Math.ceil(170 / STEP);
-    for (let i = 0; i < n; i += 2) {
-      for (let j = i + apart; j < Math.min(n, i + n - apart); j += 2) {
-        if (Math.hypot(p[i].x - p[j].x, p[i].y - p[j].y) < TRACK_W + 14) { flag(p[i], 'The road runs into itself'); break; }
-      }
-    }
-    if (!msg && length < 1000) msg = 'Make the loop a little longer';
-    return { ok: !msg, msg, bad, path: p, length };
-  }
-
   // The rivals' racing line: the centreline relaxed toward its neighbours, which straightens it
   // and cuts across apexes, while staying on the tarmac. Every point then gets a top speed: what
   // the car can turn through there, lowered ahead of corners to leave room for braking.
-  function planRacingLine() {
-    const lim = TRACK_W / 2 - CAR_R - 4;
-    const nx = path.map(p => Math.cos(p.a + Math.PI / 2)), ny = path.map(p => Math.sin(p.a + Math.PI / 2));
-    const lo = new Float32Array(N).fill(-lim), hi = new Float32Array(N).fill(lim);
-    rad.forEach((r, i) => {
-      const room = clamp(r - 110 / TURN, -lim, lim);
-      if (angleDiff(path[(i + 3) % N].a, path[(i - 3 + N) % N].a) > 0) hi[i] = Math.min(hi[i], room);
-      else lo[i] = Math.max(lo[i], -room);
-    });
-    const off = new Float32Array(N);
-    for (const span of [24, 12, 6]) {
-      for (let it = 0; it < 120; it++) {
-        for (let i = 0; i < N; i++) {
-          const a = (i - span + N) % N, b = (i + span) % N;
-          const mx = (path[a].x + nx[a] * off[a] + path[b].x + nx[b] * off[b]) / 2;
-          const my = (path[a].y + ny[a] * off[a] + path[b].y + ny[b] * off[b]) / 2;
-          off[i] = clamp((mx - path[i].x) * nx[i] + (my - path[i].y) * ny[i], lo[i], hi[i]);
-        }
-      }
-    }
-    const line = path.map((p, i) => ({ x: p.x + nx[i] * off[i], y: p.y + ny[i] * off[i] }));
-    const speed = Float32Array.from(radii(line), r => clamp(r * TURN * 0.9, 70, TOP_SPEED));
-    for (let k = 0; k < 2 * N; k++) {
-      const i = (N * 2 - 1 - k) % N, j = (i + 1) % N;
-      const ds = Math.hypot(line[j].x - line[i].x, line[j].y - line[i].y);
-      speed[i] = Math.min(speed[i], Math.sqrt(speed[j] ** 2 + 2 * 520 * ds));
-    }
-    return { off, nx, ny, lim, speed };
-  }
+  function planRacingLine() { return RacerCore.planRacingLine(path, rad); }
 
   // Draws the track once into the scene layer; the race then just copies it each frame.
   function renderScene() {
@@ -258,15 +177,7 @@
   }
 
   // Nearest path index to (x, y), searching around a hint index.
-  function nearest(x, y, hint) {
-    let best = hint, bestD = Infinity;
-    for (let k = -40; k <= 40; k++) {
-      const i = (hint + k + N) % N;
-      const d = (path[i].x - x) ** 2 + (path[i].y - y) ** 2;
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    return { i: best, d: Math.sqrt(bestD) };
-  }
+  function nearest(x, y, hint) { return RacerCore.nearest(path, x, y, hint); }
 
   // ---------- Race state ----------
 
@@ -281,6 +192,8 @@
   let rushLeft = 0, rushCoins = [], rushGot = 0, rushChain = 0, rushChainT = 0;
   let drift = { total: 0, pending: 0, mult: 1, t: 0, best: 0, wipe: 0 };
   let comebackGained = 0;
+  let pieces = [], cps = [], cpHit = -1, shake = 0;   // builder road pieces on this track
+  let lapFrames = [], lapAcc = 0, lapBoostUsed = false; // the lap being driven, for lap ghosts
   let tourney = null;   // { races, index, tracks, level, points, wins, field }
   let particles = [];
   let edit = null;
@@ -302,7 +215,7 @@
       a: p.a, v: 0, idx: i, dist: -back, lap: 0,
       skin: spec.skin, name: spec.name, ai: !!spec.ai, pace: (spec.pace || 1) * level.pace,
       lane: 0, laneT: Arcade.rand(1, 3), tank: Arcade.rand(0.3, 0.6), aiBoost: false, finished: null, offTrack: false,
-      steer: 0, braking: false, gas: false, slide: 0, rear: null, puff: 0,
+      steer: 0, braking: false, gas: false, slide: 0, rear: null, puff: 0, air: 0, airMax: 0, padT: 0,
     };
   }
 
@@ -381,6 +294,13 @@
     if (mode === 'rush') for (let i = 0; i < RUSH_COINS; i++) spawnRushCoin();
     drift = { total: 0, pending: 0, mult: 1, t: 0, best: 0, wipe: 0 };
     comebackGained = 0;
+    pieces = scene.pieces || [];
+    cps = pieces.filter(pc => pc.k === 'cp');
+    cpHit = -1;
+    shake = 0;
+    lapFrames = [{ x: player.x, y: player.y, a: player.a }];
+    lapAcc = 0;
+    lapBoostUsed = false;
     particles = [];
     snapCamera = true;
     if (!opts.vs && ['quick', 'career', 'trial'].includes(mode)) loadGhost();
@@ -420,19 +340,32 @@
     return { x, y, a: a / 100 };
   });
 
-  // The world ghost is the fastest 3-lap race on a built-in track; custom tracks and other
-  // lap counts keep a ghost on this device only. Every player's own best 3-lap race is also kept
-  // online (pghosts/<track>/<id>), so a time trial can race a friend's ghost instead.
+  // Ghosts come in two kinds. Race ghosts replay a whole race from the start lights: the world
+  // record (fastest 3-lap race on a built-in track, the leaderboard's #1), your own best race,
+  // and each friend's best race, kept online at pghosts/<track>/<id>. Lap ghosts replay one lap
+  // and start again each time you cross the line: your own best lap, and laps pasted in from
+  // friends' ghost codes (which also work offline and on tracks from the builder).
   const friendGhostPath = (trackId, id) => `pghosts/${trackId}/${id}`;
   function loadGhost() {
     const local = Arcade.load(ghostKey(track.id, laps), null);
-    const use = g => { if (g && g.frames) ghost = { ...g, frames: decode(g.frames) }; };
+    const use = g => { if (g && g.frames) ghost = prepareGhost({ ...g, frames: typeof g.frames === 'string' ? decode(g.frames) : g.frames }); };
     const mine = () => use(local && { ...local, name: 'Your best', skin: mySkin().id });
-    const pick = mode === 'trial' ? ghostPick : 'world';
+    let pick = mode === 'trial' ? ghostPick : 'world';
+    if (pick === 'lap' || pick.startsWith('code:')) {
+      const g = pick === 'lap' ? Arcade.load(lapGhostKey(track.id), null) : boxFor(track.id).find(x => 'code:' + x.key === pick);
+      if (g && pick === 'lap') return use({ ...g, name: 'Your best lap', skin: mySkin().id, lap: true, mine: true });
+      if (g) {
+        try {
+          const dec = Share.decodeGhost(g.code);
+          return use({ name: g.name, skin: g.skin, time: dec.time, frames: dec.frames, step: dec.step, lap: dec.lap, friend: g.key });
+        } catch { /* fall through to your own best */ }
+      }
+      pick = 'mine';
+    }
     if (pick === 'mine' || !Online.enabled || track.custom || laps !== 3) return mine();
     const forTrack = track;
     const world = () => Online.getGhost(track.id)
-      .then(g => { if (g && forTrack === track && laps === 3 && (!local || g.time <= local.time)) use({ ...g, name: g.name }); })
+      .then(g => { if (g && forTrack === track && laps === 3 && (!local || g.time <= local.time)) use({ ...g, name: g.name, world: true }); })
       .catch(() => {});
     const friend = pick !== 'world' && Friends.get(pick);
     if (!friend) {
@@ -451,6 +384,51 @@
         }
       })
       .catch(() => { mine(); world(); });
+  }
+
+  // Works out when the ghost first reached each step of the track, so the HUD can show a live
+  // gap: you're at step d at time t; the ghost was there at reach[d]. Lap ghosts count from
+  // the start line; race ghosts from the start of the race.
+  function prepareGhost(g) {
+    g.step = g.step || GHOST_STEP;
+    const f = g.frames;
+    if (!f || f.length < 2 || !path) return g;
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < N; i++) {
+      const d = (path[i].x - f[0].x) ** 2 + (path[i].y - f[0].y) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    let idx = best, dist = best > N / 2 ? best - N : best;
+    const span = g.lap ? N : N * Math.max(1, laps);
+    const reach = new Float32Array(span + 1).fill(NaN);
+    let prevDist = dist;
+    for (let k = 1; k < f.length; k++) {
+      const near = RacerCore.nearest(path, f[k].x, f[k].y, idx);
+      let step = near.i - idx;
+      if (step > N / 2) step -= N;
+      if (step < -N / 2) step += N;
+      idx = near.i;
+      dist += step;
+      // Fill the steps passed since the last frame, in time order between the two frames.
+      for (let d = Math.max(0, prevDist + 1); d <= Math.min(span, dist); d++) {
+        if (isNaN(reach[d])) reach[d] = (k - 1 + (d - prevDist) / Math.max(1, dist - prevDist)) * g.step;
+      }
+      prevDist = Math.max(prevDist, dist);
+    }
+    g.reach = reach;
+    return g;
+  }
+
+  // Seconds into the ghost's replay right now: lap ghosts restart at every lap.
+  const ghostClock = () => (ghost && ghost.lap ? raceTime - lapStart : raceTime);
+
+  // Live gap to the ghost in seconds (negative = you're ahead), or null when there's nothing to say.
+  function ghostGap() {
+    if (!ghost?.reach || countdown > 0 || player.finished !== null) return null;
+    const d = ghost.lap ? player.dist - player.lap * N : player.dist;
+    if (d < 4 || d >= ghost.reach.length) return null;
+    const at = ghost.reach[d];
+    return isNaN(at) ? null : ghostClock() - at;
   }
 
   function saveGhost(time) {
@@ -473,45 +451,153 @@
     }
   }
 
+  // A lap counts for your lap ghost if you didn't press boost during it (boost pads are part of
+  // the track, so they're fine). Overtakes don't matter: cars drive through each other.
+  const LAP_GHOST_MODES = ['trial', 'quick', 'career', 'tournament'];
+  function saveLapGhost(lapTime, frames) {
+    if (AUTOPILOT || online() || track.test || lapBoostUsed || !LAP_GHOST_MODES.includes(mode) || frames.length < 20) return false;
+    const key = lapGhostKey(track.id);
+    const prev = Arcade.load(key, null);
+    if (prev && prev.time <= lapTime) return false;
+    Arcade.save(key, { time: lapTime, frames: encode(frames), skin: mySkin().id, t: Date.now() });
+    return true;
+  }
+
   function ghostAt(t) {
     if (!ghost) return null;
-    const f = t / GHOST_STEP;
+    const f = t / ghost.step;
     const i = Math.floor(f);
-    if (i >= ghost.frames.length - 1) return null;
+    if (i < 0 || i >= ghost.frames.length - 1) return null;
     const a = ghost.frames[i], b = ghost.frames[i + 1], k = f - i;
     return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, a: a.a + angleDiff(b.a, a.a) * k };
+  }
+
+  // ---------- Share codes: ghosts ----------
+
+  // Your best lap on a track as a code: the track goes inside too when it's one you built.
+  function lapGhostCode(t) {
+    const g = Arcade.load(lapGhostKey(t.id), null);
+    if (!g) return null;
+    const me = Arcade.profile();
+    const ref = t.custom ? { track: layoutOf(t) } : { trackId: t.id };
+    return Share.encodeGhost({ name: me.name, skin: g.skin || mySkin().id, time: g.time, lap: true, frames: decode(g.frames), step: GHOST_STEP, ...ref });
+  }
+
+  function shareLapGhost(t) {
+    const code = lapGhostCode(t);
+    if (!code) return Arcade.toast('No lap yet', `Drive a clean lap on ${t.name} first (no boost button).`);
+    showCode(`Your best lap · ${esc(t.name)}`, code, `${fmt(Arcade.load(lapGhostKey(t.id), null).time)} lap. Send this to a friend: they paste it into <b>Play a code</b> and race your ghost.`);
+  }
+
+  // Adds a friend's ghost code (and its track, if it's a custom one). Returns { track, entry }.
+  function importGhost(code) {
+    const g = Share.decodeGhost(code);
+    let t;
+    if (g.trackId) {
+      t = D.trackById(g.trackId);
+      if (!t) throw new Error('That ghost is on a track this copy of Pocket Racer doesn\'t have yet.');
+    } else {
+      t = importTrack(g.track, g.name);
+    }
+    const name = safeName(g.name, 'Friend');
+    const entry = { key: Share.hash(t.id + ':' + name).toString(36), track: t.id, name, skin: D.SKINS.some(k => k.id === g.skin) ? g.skin : 'cherry', time: g.time, lap: g.lap, code: Share.clean(code), t: Date.now() };
+    // One ghost per friend per track: keep their fastest.
+    const box = ghostBox();
+    const at = box.findIndex(x => x.key === entry.key);
+    if (at >= 0 && box[at].time <= entry.time) return { track: t, entry: box[at], older: true };
+    if (at >= 0) box.splice(at, 1);
+    box.push(entry);
+    // Keep the box from growing forever: oldest first out.
+    while (box.length > 80) box.splice(box.reduce((o, x, i) => (x.t < box[o].t ? i : o), 0), 1);
+    Arcade.save(GHOST_BOX, box);
+    return { track: t, entry };
+  }
+
+  // A track from a code joins your builder tracks (once: the same layout is matched by signature).
+  function importTrack(layout, by = '') {
+    const sig = Share.trackSig(layout);
+    const have = findBySig(sig);
+    if (have) return have;
+    if (!D.THEMES.some(th => th.id === layout.theme)) layout.theme = 'meadow';
+    const check = checkTrack(layout.points);
+    if (!check.ok) throw new Error(`That track can't be raced: ${check.msg.toLowerCase()}.`);
+    const t = { id: 'custom-' + sig, name: safeName(layout.name, 'Shared track'), theme: layout.theme, points: layout.points, items: cleanItems(layout.items, check.path), by: by ? safeName(by, '') : '' };
+    const stored = Arcade.load('tracks', []);
+    stored.push(t);
+    Arcade.save('tracks', stored);
+    return findTrack(t.id);
   }
 
   // ---------- Driving ----------
 
   // Cars drive straight through each other, so rivals never get in the way of a good lap.
   // The handling is the same as it always was, so old ghosts and records stay fair.
-  function drive(car, dt, gas, brake, steer, useBoost) {
-    const top = car.offTrack ? 120 : TOP_SPEED * (useBoost ? 1.18 : 1);
-    if (gas) car.v += (useBoost ? 760 : 420) * dt;
-    if (brake) car.v -= (car.v > 0 ? 700 : 300) * dt;
-    car.v -= car.v * (car.offTrack ? 2.2 : 0.5) * dt;
-    car.v = Math.max(-90, Math.min(top, car.v));
-    const grip = Math.min(1, Math.abs(car.v) / 110);
-    car.a += steer * TURN * grip * Math.sign(car.v || 1) * dt;
-    car.x += Math.cos(car.a) * car.v * dt;
-    car.y += Math.sin(car.a) * car.v * dt;
-    car.x = Math.max(CAR_R, Math.min(W - CAR_R, car.x));
-    car.y = Math.max(CAR_R, Math.min(H - CAR_R, car.y));
-    // Only for looks and sound: how hard the tyres are working.
-    car.steer += (steer - car.steer) * Math.min(1, dt * 14);
-    car.gas = gas;
-    car.braking = brake && car.v > 20;
-    const work = Math.abs(steer) * grip * clamp((car.v - 150) / 130, 0, 1) + (car.braking && car.v > 160 ? 0.5 : 0);
-    car.slide += (Math.min(1, work) - car.slide) * Math.min(1, dt * 10);
+  function drive(car, dt, gas, brake, steer, useBoost) { RacerCore.drive(path, car, dt, gas, brake, steer, useBoost); }
 
+  // ---------- Builder pieces: boost pads, ramps, checkpoints ----------
+
+  // In the air off a ramp the car keeps its line: no steering, no grip, barely any drag. The
+  // ground handling (core.js) is untouched, so tracks without ramps drive exactly as before.
+  function airMove(car, dt) {
+    car.air -= dt;
+    car.v -= car.v * 0.12 * dt;
+    car.x = clamp(car.x + Math.cos(car.a) * car.v * dt, CAR_R, W - CAR_R);
+    car.y = clamp(car.y + Math.sin(car.a) * car.v * dt, CAR_R, H - CAR_R);
+    car.steer *= 0.9;
+    car.slide *= 0.9;
+    car.braking = false;
     const near = nearest(car.x, car.y, car.idx);
     let step = near.i - car.idx;
     if (step > N / 2) step -= N;
     if (step < -N / 2) step += N;
     car.idx = near.i;
     car.dist += step;
-    car.offTrack = near.d > TRACK_W / 2 + 4;
+    car.offTrack = false;
+    if (car.air <= 0) {
+      car.air = 0;
+      puff(car, 10, scene.theme.dust, 40);
+      if (car === player && mode !== 'demo') {
+        shake = Math.max(shake, 0.3);
+        Arcade.tone({ freq: 150, to: 55, dur: 0.16, type: 'sine', vol: 0.09 });
+      }
+    }
+  }
+
+  // Did a car pass path step k going forward between two distances?
+  const crossed = (from, to, k) => to > from && Math.floor((to - k) / N) > Math.floor((from - k) / N);
+
+  function hitPieces(car, from) {
+    for (const pc of pieces) {
+      if (!crossed(from, car.dist, pc.i)) continue;
+      const me = car === player && mode !== 'demo';
+      if (pc.k === 'boost') {
+        const p = path[pc.i];
+        const side = (car.x - p.x) * Math.cos(p.a + Math.PI / 2) + (car.y - p.y) * Math.sin(p.a + Math.PI / 2);
+        if (Math.abs(side - pc.o) > 22 || car.air > 0) continue;
+        car.padT = 0.9;
+        if (me) {
+          shake = Math.max(shake, 0.12);
+          Arcade.tone({ freq: 300, to: 900, dur: 0.22, type: 'sawtooth', vol: 0.04 });
+          for (let i = 0; i < 6; i++) boostFlame();
+        }
+      } else if (pc.k === 'ramp') {
+        if (car.air > 0 || car.v < 90) continue;
+        car.airMax = car.air = clamp(0.28 + (car.v / TOP_SPEED) * 0.34, 0.28, 0.68);
+        if (me) Arcade.tone({ freq: 220, to: 520, dur: 0.2, type: 'triangle', vol: 0.05 });
+      } else if (pc.k === 'cp' && me && player.finished === null) {
+        onCheckpoint(pc);
+      }
+    }
+  }
+
+  // Checkpoints show a split: against the ghost if there is one, else your lap time so far.
+  function onCheckpoint(pc) {
+    const n = cps.indexOf(pc);
+    cpHit = n;
+    const gap = ghostGap();
+    const sub = gap !== null ? `${gap <= 0 ? '−' : '+'}${Math.abs(gap).toFixed(2)}s vs ${ghost.name}` : fmt(raceTime - lapStart);
+    banner(`CHECKPOINT ${n + 1}/${cps.length}`, sub);
+    Arcade.tone({ freq: gap !== null && gap > 0 ? 440 : 660, to: gap !== null && gap > 0 ? 330 : 990, dur: 0.12, type: 'triangle', vol: 0.05 });
   }
 
   // Rivals chase a point on the racing line a little ahead (further at speed) and steer along
@@ -618,13 +704,21 @@
         input = aiInput(car, dt); // rivals, the demo, and your car on autopilot after the flag
       }
       let useBoost = !!car.aiBoost && car !== player;
-      if (car === player && input.boost && boost > 0.01 && car.v > 40) {
+      if (car === player && input.boost && boost > 0.01 && car.v > 40 && !car.air) {
         useBoost = true;
         boosting = true;
         raceBoostUsed = true;
+        lapBoostUsed = true;
         boost = Math.max(0, boost - dt / BOOST_DRAIN);
       }
-      drive(car, dt, input.gas, input.brake, input.steer, useBoost);
+      if (car.padT > 0) {
+        car.padT -= dt;
+        useBoost = true;
+      }
+      const from = car.dist;
+      if (car.air > 0) airMove(car, dt);
+      else drive(car, dt, input.gas, input.brake, input.steer, useBoost);
+      if (pieces.length) hitPieces(car, from);
       effects(car, dt);
       if (useBoost && car === player) boostFlame();
       const lap = Math.floor(car.dist / N);
@@ -682,7 +776,13 @@
         recordAcc -= GHOST_STEP;
         recorded.push({ x: player.x, y: player.y, a: player.a });
       }
+      lapAcc += dt;
+      while (lapAcc >= GHOST_STEP) {
+        lapAcc -= GHOST_STEP;
+        if (lapFrames.length < 3000) lapFrames.push({ x: player.x, y: player.y, a: player.a });
+      }
     }
+    shake = Math.max(0, shake - dt);
 
     if (net) {
       reached(net.mine, player.dist, raceTime);
@@ -736,6 +836,13 @@
     if (mode === 'chase' || mode === 'rush') return;
     const lapTime = raceTime - lapStart;
     lapStart = raceTime;
+    // The lap just driven might be your new best lap ghost; then start recording the next one.
+    const newLapGhost = saveLapGhost(lapTime, lapFrames);
+    lapFrames = [{ x: player.x, y: player.y, a: player.a }];
+    lapAcc = 0;
+    lapBoostUsed = false;
+    cpHit = -1;
+    if (newLapGhost && ghost?.lap && ghost.mine) ghost.lapBeaten = true;
     const record = Arcade.load(lapKey(track.id), null);
     const fastest = lapTime < bestLap;
     bestLap = Math.min(bestLap, lapTime);
@@ -891,6 +998,10 @@
       sx = Arcade.rand(-1, 1) * 1.2;
       sy = Arcade.rand(-1, 1) * 1.2;
     }
+    if (shake > 0 && state === 'playing') {
+      sx += Arcade.rand(-1, 1) * shake * 14;
+      sy += Arcade.rand(-1, 1) * shake * 14;
+    }
     const z = cam.z * dpr;
     return new DOMMatrix([z, 0, 0, z, dpr * (cw / 2 - cam.x * cam.z + sx), dpr * (ch / 2 - cam.y * cam.z + sy)]);
   }
@@ -918,24 +1029,23 @@
     drawParticles('smoke');
 
     const racingNow = state !== 'menu';
-    const g = racingNow ? ghostAt(raceTime) : null;
-    if (g) A.drawCar(ctx, ghost.skin ? skinById(ghost.skin) : mySkin(), g.x, g.y, g.a, { alpha: ghost.friend ? 0.45 : 0.32 });
+    const now = performance.now() / 1000;
+    if (pieces.length) drawPadGlow(now);
+    const g = racingNow ? ghostAt(ghostClock()) : null;
+    if (g) drawGhost(g, now);
 
     // Rivals are see-through where they overlap you, so your own car always stays visible.
     const others = cars.filter(c => c !== player || mode === 'demo');
     for (const car of others) {
       const over = mode !== 'demo' && Math.hypot(car.x - player.x, car.y - player.y) < CAR_R * 2.5;
-      A.drawCar(ctx, car.skin, car.x, car.y, car.a, { steer: car.steer, brake: car.braking, alpha: car.eliminated ? 0.2 : over ? 0.5 : 1 });
+      drawRacer(car, { steer: car.steer, brake: car.braking, alpha: car.eliminated ? 0.2 : over ? 0.5 : 1 });
     }
-    if (mode !== 'demo') A.drawCar(ctx, player.skin, player.x, player.y, player.a, { steer: player.steer, brake: player.braking });
+    if (mode !== 'demo') drawRacer(player, { steer: player.steer, brake: player.braking });
 
     // Labels: ghost, the online opponent, and an arrow over you on the grid.
     ctx.textAlign = 'center';
     ctx.font = '700 10px system-ui, sans-serif';
-    if (g) {
-      ctx.fillStyle = ghost.friend ? 'rgba(255,214,102,0.9)' : 'rgba(255,255,255,0.7)';
-      ctx.fillText(`${ghost.friend ? '★ ' : ''}${ghost.name} · ${ghost.time.toFixed(1)}s`, g.x, g.y - 18);
-    }
+    if (g) ghostTag(g);
     for (const car of cars) {
       if (car === player || mode === 'demo' || (!car.remote && !following())) continue;
       tag(car.eliminated ? `${car.name} · OUT` : car.name, car.x, car.y - 18, car.eliminated ? '#8d94a1' : car.skin.paint);
@@ -965,6 +1075,70 @@
     drawParticles('confetti');
     if (scene.theme.night) A.drawNight(nightLayer, ctx, scene, cars, m);
     drawMinimap();
+  }
+
+  // A car, lifted toward the camera while it's in the air off a ramp.
+  function drawRacer(car, opts) {
+    if (!(car.air > 0)) return A.drawCar(ctx, car.skin, car.x, car.y, car.a, opts);
+    const h = Math.sin(Math.PI * (1 - car.air / car.airMax));
+    ctx.fillStyle = `rgba(0,0,0,${0.3 - h * 0.15})`;
+    ctx.beginPath();
+    ctx.ellipse(car.x + 4 + h * 10, car.y + 5 + h * 12, 13 - h * 2, 8 - h, car.a, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.scale(1 + h * 0.4, 1 + h * 0.4);
+    ctx.translate(-car.x, -car.y);
+    A.drawCar(ctx, car.skin, car.x, car.y, car.a, opts);
+    ctx.restore();
+  }
+
+  // Ghosts: see-through, with a soft halo in their colour so they read as "not a real car".
+  const ghostColor = () => (ghost.mine ? '#9fe8ff' : ghost.world ? '#ffffff' : '#ffd666');
+  function drawGhost(g, now) {
+    ctx.save();
+    ctx.globalAlpha = 0.22 + 0.06 * Math.sin(now * 4);
+    ctx.fillStyle = ghostColor();
+    ctx.beginPath();
+    ctx.ellipse(g.x, g.y, 20, 13, g.a, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    A.drawCar(ctx, ghost.skin ? skinById(ghost.skin) : mySkin(), g.x, g.y, g.a, { alpha: ghost.friend || ghost.mine ? 0.5 : 0.36 });
+  }
+
+  // Name pill over the ghost, with the live gap when you're close enough to see it.
+  function ghostTag(g) {
+    const gap = mode === 'trial' ? ghostGap() : null;
+    const name = `${ghost.friend ? '★ ' : ghost.world ? '#1 ' : ''}${ghost.name}`;
+    const text = gap !== null ? `${name}  ${gap <= 0 ? '−' : '+'}${Math.abs(gap).toFixed(2)}` : `${name} · ${ghost.time.toFixed(1)}s`;
+    ctx.font = '800 10px system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 14;
+    ctx.fillStyle = 'rgba(10,12,18,0.62)';
+    ctx.beginPath();
+    ctx.roundRect(g.x - w / 2, g.y - 31, w, 15, 7.5);
+    ctx.fill();
+    ctx.fillStyle = gap === null ? ghostColor() : gap <= 0 ? '#3ddc84' : '#ff6b6b';
+    ctx.fillText(text, g.x, g.y - 20);
+  }
+
+  // Boost pads shimmer: a cheap additive pulse over the pads painted into the scene.
+  function drawPadGlow(now) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const pc of pieces) {
+      if (pc.k !== 'boost') continue;
+      const k = 0.5 + 0.5 * Math.sin(now * 7 + pc.i);
+      ctx.globalAlpha = 0.12 + k * 0.18;
+      ctx.fillStyle = '#ffb347';
+      ctx.save();
+      ctx.translate(pc.x, pc.y);
+      ctx.rotate(pc.a);
+      ctx.beginPath();
+      ctx.roundRect(-20 + k * 4, -16, 40, 32, 8);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   function tag(text, x, y, color) {
@@ -1015,6 +1189,7 @@
   };
   let towerT = 0;
   const lapLabel = document.querySelector('.hud-lap small');
+  const gapEl = $('gap');
 
   function updateHud() {
     const pos = position(player);
@@ -1029,7 +1204,15 @@
     const kmh = Math.round(Math.abs(player.v) * 0.8);
     setText('speed', String(kmh));
     $('speedo').style.setProperty('--v', (Math.abs(player.v) / TOP_SPEED).toFixed(3));
-    setText('gap', gapText());
+    const gg = mode === 'trial' ? ghostGap() : null;
+    if (gg !== null) {
+      setText('gap', `${gg <= 0 ? '▲ ' : '▼ '}${gg <= 0 ? '−' : '+'}${Math.abs(gg).toFixed(2)}s  ${ghost.name}`);
+      gapEl.classList.toggle('ahead', gg <= 0);
+      gapEl.classList.toggle('behind', gg > 0);
+    } else {
+      setText('gap', gapText());
+      gapEl.classList.remove('ahead', 'behind');
+    }
     const boostEl = $('boost');
     if (boostEl) {
       boostEl.style.display = mode === 'trial' || mode === 'drift' ? 'none' : '';
@@ -1130,7 +1313,7 @@
     ui.show({
       title: 'Paused',
       html: `<p>${esc(track.name)} · lap ${Math.min(laps, player.lap + 1)}/${laps}</p>
-        <div class="menu"><div class="row"><button class="btn secondary" type="button" data-restart>Restart</button><button class="btn secondary" type="button" data-quit>Quit</button></div></div>
+        <div class="menu"><div class="row"><button class="btn secondary" type="button" data-restart>Restart</button><button class="btn secondary" type="button" data-quit>${track.test ? 'Back to editor' : 'Quit'}</button></div></div>
         <div class="settings" style="justify-content:center">${camChips()}</div>`,
       button: 'Resume',
       onAction: resume,
@@ -1150,6 +1333,7 @@
 
   // Leaves whatever is going on and goes back to the menus, with the demo race behind them.
   function toMenu(view = returnView, error = '') {
+    if (setup?.track?.test && testEdit && !net) return backToEditor();
     if (net) {
       net.conn.send('quit');
       net.conn.close();
@@ -1167,7 +1351,17 @@
   // Coins, stars and records shared by every finished race. Returns notes for the results panel.
   function settleRecords(time) {
     const notes = [];
-    if (track.custom) return { notes, coins: 0, newLap: false };
+    if (track.test) return { notes, coins: 0, newLap: false };
+    // Your own tracks keep a best lap on this device (no coins, nothing posted online).
+    if (track.custom) {
+      const prev = Arcade.load(lapKey(track.id), null);
+      const newLap = recordsValid() && isFinite(bestLap) && (!prev || bestLap < prev);
+      if (newLap) {
+        Arcade.save(lapKey(track.id), bestLap);
+        notes.push(`New best lap: ${fmt(bestLap)}`);
+      }
+      return { notes, coins: 0, newLap, valid: recordsValid() };
+    }
     let bonus = 0;
     const lapRec = Arcade.load(lapKey(track.id), null);
     const valid = recordsValid();
@@ -1266,7 +1460,7 @@
       Arcade.countPlay();
       ui.show({
         title,
-        html: `<p class="big">${fmt(time)}</p>${table}<p class="muted-note">Races on your own tracks don't earn coins or records.</p>`,
+        html: `<p class="big">${fmt(time)}</p>${table}<p class="muted-note">Races on your own tracks don't earn coins. Best laps stay on this device.</p>`,
         button: 'Race again', onAction: restart, delay: 600,
         onRender: panel => addExtraActions(panel, false),
       });
@@ -1611,31 +1805,42 @@
   function finishTrial() {
     state = 'over';
     const time = player.finished;
+    if (track.test) return finishTestDrive(time);
     const rec = settleRecords(time);
     const earned = track.custom ? 0 : 15 + rec.coins;
     addCoins(earned);
     if (earned) setTimeout(() => S.sfx.coin(), 600);
     Arcade.countPlay();
     const board = !track.custom && posting();
-    // Racing a friend's ghost: did we beat it?
-    let vsFriend = '';
-    if (ghost?.friend) {
-      const gap = Math.abs(ghost.time - time).toFixed(2);
-      if (time < ghost.time) {
-        vsFriend = `<p><b style="color:#3ddc84">You beat ${esc(ghost.name)}'s ghost by ${gap}s!</b></p>`;
+    // Racing someone's ghost: did we beat it? Lap ghosts compare best laps; race ghosts, race times.
+    let vsFriend = '', beat = false;
+    if (ghost && (ghost.friend || ghost.lap)) {
+      const mineT = ghost.lap ? bestLap : time;
+      const gap = Math.abs(ghost.time - mineT).toFixed(2);
+      const what = ghost.lap ? 'best lap' : 'ghost';
+      beat = mineT < ghost.time;
+      if (ghost.mine) vsFriend = beat ? `<p><b style="color:#3ddc84">New best lap, ${gap}s quicker!</b></p>` : '';
+      else if (beat) {
+        vsFriend = `<p><b style="color:#3ddc84">You beat ${esc(ghost.name)}'s ${what} by ${gap}s!</b></p>`;
         Arcade.flag('pocket-racer-ghostbuster');
-      } else vsFriend = `<p>${esc(ghost.name)}'s ghost was ${gap}s faster.</p>`;
+      } else vsFriend = `<p>${esc(ghost.name)}'s ${what} was ${gap}s faster.</p>`;
     }
+    const hasLap = !!Arcade.load(lapGhostKey(track.id), null);
+    const shareNote = beat && ghost?.friend && hasLap ? '<p class="muted-note">Send your lap back so they have something to chase.</p>' : '';
     ui.show({
-      title: ghost?.friend && time < ghost.time ? 'Ghost beaten!' : rec.newLap ? 'New lap record!' : 'Time trial',
+      title: beat && ghost?.friend ? 'Ghost beaten!' : rec.newLap ? 'New lap record!' : 'Time trial',
       html: `<p class="big">${fmt(bestLap)}</p><p>Best lap · ${esc(track.name)}</p><p>Race ${fmt(time)} · record ${fmt(Arcade.load(lapKey(track.id), null))}</p>${vsFriend}
         ${earned ? `<div class="reward"><span><span class="coin">●</span> +${earned}</span></div>` : ''}
         ${track.custom ? '<p class="muted-note">Your own tracks keep records on this device only.</p>' : ''}
-        ${board ? '<div class="board" data-board><p class="board-note">Loading the track leaderboard…</p></div>' : ''}`,
+        ${board ? '<div class="board" data-board><p class="board-note">Loading the track leaderboard…</p></div>' : ''}
+        ${shareNote}${hasLap ? '<div class="menu" style="margin-top:6px"><button class="btn secondary" type="button" data-share-lap>📤 Share my best lap as a code</button></div>' : ''}`,
       button: 'Go again',
       onAction: restart,
       delay: 600,
-      onRender: panel => addExtraActions(panel, false),
+      onRender: panel => {
+        panel.querySelector('[data-share-lap]')?.addEventListener('click', () => shareLapGhost(track));
+        addExtraActions(panel, false);
+      },
     });
     if (board) {
       const id = track.id;
@@ -1648,6 +1853,20 @@
         if (slot) slot.innerHTML = '<p class="board-note">Couldn\'t reach the leaderboard.</p>';
       }), rec.newLap ? 700 : 0);
     }
+  }
+
+  // A test drive from the builder: nothing is saved; straight back to editing.
+  function finishTestDrive(time) {
+    S.stopCar();
+    ui.show({
+      title: 'Test drive',
+      html: `<p class="big">${fmt(bestLap)}</p><p>Best lap · ${fmt(time)} for ${laps} laps</p><p class="muted-note">Happy with it? Save it, then share the code with friends.</p>
+        <div class="menu"><button class="btn secondary" type="button" data-again>Drive again</button></div>`,
+      button: 'Back to editor',
+      onAction: backToEditor,
+      delay: 400,
+      onRender: panel => panel.querySelector('[data-again]').addEventListener('click', restart),
+    });
   }
 
   const lapTop = (id, n = 10) => Online.top(lapBoard(id), n).then(list => list.map(r => ({ ...r, time: fromScore(r.score) })));
@@ -1893,10 +2112,10 @@
   function go(view, arg) {
     if (state !== 'menu') return;
     if (/^mode-/.test(view)) { arg = view.slice(5); view = 'mode'; }
-    returnView = ['home', 'career', 'quick', 'trial', 'modes', 'online', 'garage', 'records', 'builder'].includes(view) ? view : view === 'mode' && MODE_INFO[arg] ? 'mode-' + arg : 'home';
+    returnView = ['home', 'career', 'quick', 'trial', 'modes', 'online', 'garage', 'records', 'builder', 'rivals', 'codes'].includes(view) ? view : view === 'mode' && MODE_INFO[arg] ? 'mode-' + arg : 'home';
     setView('menu');
     spinners = [];
-    const views = { home, career, quick: () => quick('race'), trial: () => quick('trial'), modes, mode: modeView, online: onlineView, garage, records, builder };
+    const views = { home, career, quick: () => quick('race'), trial: () => quick('trial'), modes, mode: modeView, online: onlineView, garage, records, builder, rivals: rivalsView, codes: codesView };
     const v = (views[view] || home)(arg);
     screens.innerHTML = `<section class="screen">${v.html}</section>`;
     screens.scrollTop = 0;
@@ -1904,7 +2123,7 @@
     screens.querySelectorAll('canvas[data-thumb]').forEach(c => drawThumb(c, findTrack(c.dataset.thumb)));
     v.wire?.(screens);
     document.querySelectorAll('#nav [data-go]').forEach(b => b.toggleAttribute('aria-current', false));
-    const navId = view === 'trial' ? 'quick' : view === 'mode' ? 'modes' : view;
+    const navId = view === 'trial' ? 'quick' : view === 'mode' ? 'modes' : view === 'codes' ? 'builder' : view;
     document.querySelector(`#nav [data-go="${navId}"]`)?.setAttribute('aria-current', 'page');
     updateWallet();
     S.startMusic();
@@ -1990,9 +2209,10 @@
             ${tile('records', '🏆', 'Records', 'World leaderboards', '#ffc53d')}
             ${tile('builder', '🛠️', 'Track builder', `${customTracks().length} of your own`, '#ff8a1f')}
             ${tile('modes', '🎯', 'Special modes', 'Knockout, drift, coin rush, more', '#ff5d5d')}
+            ${tile('rivals', '👥', 'Rivals', 'Your friends\' best laps vs yours', '#2ec4b6')}
             ${tile('career', '⭐', 'Career', `${totalStars()}/${D.EVENTS.length * 3} stars · ${doneEvents}/${D.EVENTS.length} races`, '#ffc53d', 'wide')}
           </div>
-          <div class="settings">${camChips()}<button class="chip" type="button" data-music aria-pressed="${S.musicOn()}">Music: ${S.musicOn() ? 'On' : 'Off'}</button></div>
+          <div class="settings">${camChips()}<button class="chip" type="button" data-music aria-pressed="${S.musicOn()}">Music: ${S.musicOn() ? 'On' : 'Off'}</button><button class="chip" type="button" data-go="codes">📋 Play a code</button></div>
         </div>
       </div>`,
       wire: el => {
@@ -2153,7 +2373,7 @@
     const levels = D.LEVELS.map(l => `<button class="chip" type="button" data-level="${l.id}" aria-pressed="${l === menuLevel}">${l.name}</button>`).join('');
     const lapsChips = [1, 2, 3, 5].map(n => `<button class="chip" type="button" data-laps="${n}" aria-pressed="${n === quickPick.laps}">${n} lap${n > 1 ? 's' : ''}</button>`).join('');
     return {
-      html: `${head(trial ? 'Time trial' : 'Quick race', trial ? 'Three laps against a ghost: the world record, your own best, or a friend\'s best race. Your best lap goes on the track\'s leaderboard. Boost is off in time trials, and records only stand on boost-free, overtake-free runs.' : 'Pick a track and race three rivals.')}
+      html: `${head(trial ? 'Time trial' : 'Quick race', trial ? 'Three laps against a ghost: the world #1, your own best lap or race, or a friend\'s. The live gap shows if you\'re up or down. Your best lap goes on the track\'s leaderboard; boost is off in time trials.' : 'Pick a track and race three rivals.')}
         <div class="track-grid">${all.map(t => trackCard(t, quickPick.trackId)).join('')}</div>
         <div class="race-setup">
           ${trial ? `<div class="setup-row"><label>Ghost</label><div class="filters" data-ghosts>${ghostChips()}</div></div>` : `<div class="setup-row"><label>Rivals</label><div class="filters">${levels}</div><label>Laps</label><div class="filters">${lapsChips}</div></div>`}
@@ -2186,15 +2406,22 @@
     };
   }
 
-  // Ghost picker for time trials: world record, your best, and each friend, with their time on
-  // the selected track filled in once it loads.
+  // Ghost picker for time trials: the world's #1, your best race and best lap, each friend's
+  // best race (online), and laps pasted in from friends' codes, with times filled in as they load.
   function ghostChips() {
-    const friends = typeof Friends !== 'undefined' ? Friends.all().slice(0, 16) : [];
-    if (ghostPick !== 'world' && ghostPick !== 'mine' && !friends.some(f => f.id === ghostPick)) ghostPick = 'world';
-    const chip = (id, label) => `<button class="chip" type="button" data-ghost="${esc(id)}" aria-pressed="${id === ghostPick}">${label}</button>`;
-    return chip('world', 'World record <small data-gtime="world"></small>') + chip('mine', 'Your best <small data-gtime="mine"></small>') +
-      friends.map(f => chip(f.id, `★ ${esc(Friends.short(f.id, f.name) || 'Friend')} <small data-gtime="${esc(f.id)}"></small>`)).join('') +
-      (friends.length ? '' : '<span class="muted-note">Add friends to race their ghosts.</span>');
+    const t = findTrack(quickPick.trackId);
+    const onlineOk = Online.enabled && t && !t.custom;
+    const friends = onlineOk && typeof Friends !== 'undefined' ? Friends.all().slice(0, 16) : [];
+    const coded = t ? boxFor(t.id) : [];
+    const ids = ['world', 'mine', 'lap', ...friends.map(f => f.id), ...coded.map(g => 'code:' + g.key)];
+    if (!ids.includes(ghostPick) || (!onlineOk && (ghostPick === 'world' || Friends.get(ghostPick)))) ghostPick = 'lap';
+    const chip = (id, label, cls = '') => `<button class="chip ${cls}" type="button" data-ghost="${esc(id)}" aria-pressed="${id === ghostPick}">${label}</button>`;
+    return (onlineOk ? chip('world', '🌍 World #1 <small data-gtime="world"></small>') : '') +
+      chip('lap', '⚡ Your best lap <small data-gtime="lap"></small>') +
+      chip('mine', 'Your best race <small data-gtime="mine"></small>') +
+      friends.map(f => chip(f.id, `★ ${esc(Friends.short(f.id, f.name) || 'Friend')} <small data-gtime="${esc(f.id)}"></small>`, 'friend')).join('') +
+      coded.map(g => chip('code:' + g.key, `👻 ${esc(g.name)} <small>· lap ${g.time.toFixed(2)}s</small>`, 'friend')).join('') +
+      `<button class="chip ghost-act" type="button" data-paste>＋ Paste a ghost code</button><button class="chip ghost-act" type="button" data-share>📤 Share my lap</button>`;
   }
 
   function wireGhosts(el) {
@@ -2208,15 +2435,21 @@
       box.querySelectorAll('[data-ghost]').forEach(x => x.setAttribute('aria-pressed', x === b));
     }));
     const t = findTrack(quickPick.trackId);
-    const setTime = (id, v) => {
+    box.querySelector('[data-paste]').addEventListener('click', () => go('codes'));
+    box.querySelector('[data-share]').addEventListener('click', () => t && shareLapGhost(t));
+    const setTime = (id, v, who = '') => {
       const slot = box.querySelector(`[data-gtime="${CSS.escape(id)}"]`);
-      if (slot) slot.textContent = v == null ? '· none' : `· ${v.toFixed(1)}s`;
+      if (slot) slot.textContent = v == null ? '· none' : `· ${who ? who + ' ' : ''}${v.toFixed(1)}s`;
     };
     setTime('mine', Arcade.load(ghostKey(quickPick.trackId, 3), null)?.time);
+    const lapG = Arcade.load(lapGhostKey(quickPick.trackId), null);
+    const lapSlot = box.querySelector('[data-gtime="lap"]');
+    if (lapSlot) lapSlot.textContent = lapG ? `· ${lapG.time.toFixed(2)}s` : '· none yet';
     if (!t || t.custom || !Online.enabled) return;
     const forId = t.id;
     const still = () => quickPick.trackId === forId;
-    Online.get(`ghosts/${forId}/time`).then(v => still() && setTime('world', v)).catch(() => {});
+    Promise.all([Online.get(`ghosts/${forId}/time`), Online.get(`ghosts/${forId}/name`).catch(() => '')])
+      .then(([v, who]) => still() && setTime('world', v, who ? safeName(who, '') : '')).catch(() => {});
     for (const f of Friends.all().slice(0, 16)) {
       Online.get(`${friendGhostPath(forId, f.id)}/time`).then(v => still() && setTime(f.id, v)).catch(() => {});
     }
@@ -2361,24 +2594,72 @@
     };
   }
 
+  // ---------- Share-code dialog ----------
+
+  // Shows a code ready to copy. `back` reopens whatever was on screen before (default: close).
+  function showCode(title, code, note = '', back = null) {
+    S.sfx.select();
+    const copy = () => {
+      const input = $('share-code');
+      const done = ok => {
+        const slot = document.querySelector('[data-copied]');
+        if (slot) slot.textContent = ok ? 'Copied! Paste it to a friend.' : 'Select the code and copy it (Ctrl+C).';
+        if (ok) Arcade.tone({ freq: 880, to: 1320, dur: 0.08, type: 'triangle', vol: 0.04 });
+      };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).then(() => done(true), () => { input?.select(); done(document.execCommand?.('copy')); });
+      else { input?.select(); done(document.execCommand?.('copy')); }
+    };
+    ui.show({
+      title,
+      html: `${note ? `<p class="muted-note">${note}</p>` : ''}
+        <div class="code-box"><input class="field code-field" id="share-code" readonly value="${esc(code)}" aria-label="Share code" spellcheck="false"><span class="code-len">${code.length} characters</span></div>
+        <p class="copied" data-copied></p>
+        <div class="menu"><button class="btn secondary" type="button" data-close>${back ? 'Back' : 'Done'}</button></div>`,
+      button: '📋 Copy code',
+      onAction: copy,
+      onRender: panel => {
+        const input = panel.querySelector('#share-code');
+        input.addEventListener('focus', () => input.select());
+        panel.querySelector('[data-close]').addEventListener('click', () => (back ? back() : ui.hide()));
+      },
+    });
+  }
+
+  // ---------- Builder screen ----------
+
   function builder() {
     const mine = customTracks();
-    const cards = mine.map(t => `<div class="track-card" style="cursor:default">
+    const cards = mine.map(t => {
+      const lap = Arcade.load(lapKey(t.id), null);
+      const pcs = (t.items || []).filter(i => Share.isRoad(i.k)).length;
+      return `<div class="track-card built" style="cursor:default">
         <canvas data-thumb="${esc(t.id)}"></canvas>
-        <span class="meta"><b>${esc(t.name)}</b><small>${D.themeOf(t).name}${Arcade.load(lapKey(t.id), null) ? ` · lap ${Arcade.load(lapKey(t.id), null).toFixed(2)}s` : ''}</small>
-          <span class="filters" style="margin-top:8px"><button class="chip" type="button" data-race="${esc(t.id)}">Race</button><button class="chip" type="button" data-edit="${esc(t.id)}">Edit</button><button class="chip" type="button" data-del="${esc(t.id)}">Delete</button></span></span>
-      </div>`).join('');
+        ${t.by ? `<span class="badge from">From ${esc(t.by)}</span>` : '<span class="badge">Yours</span>'}
+        <span class="meta"><b>${esc(t.name)}</b><small>${D.themeOf(t).name}${pcs ? ` · ${pcs} piece${pcs > 1 ? 's' : ''}` : ''}${lap ? ` · lap ${lap.toFixed(2)}s` : ''}</small>
+          <span class="filters" style="margin-top:8px"><button class="chip" type="button" data-race="${esc(t.id)}">🏁 Race</button><button class="chip" type="button" data-trial="${esc(t.id)}">⏱️ Trial</button><button class="chip" type="button" data-edit="${esc(t.id)}">Edit</button><button class="chip" type="button" data-share="${esc(t.id)}">📤 Share</button><button class="chip danger" type="button" data-del="${esc(t.id)}" aria-label="Delete">🗑</button></span></span>
+      </div>`;
+    }).join('');
     return {
-      html: `${head('Track builder', 'Tap to drop corners in driving order, drag to move them. The first corner is the start line.')}
-        <div class="track-grid">
-          <button class="tile" type="button" data-new style="min-height:180px;--c:#ff8a1f"><span class="ico">＋</span><b>New track</b><small>Up to 30 corners</small></button>
-          ${cards}
+      html: `${head('Track builder', 'Lay a road with the mouse, add boost pads, ramps and checkpoints, test-drive it, then send it to friends as a code.')}
+        <div class="builder-tiles">
+          <button class="tile" type="button" data-new style="--c:#ff8a1f"><span class="ico">＋</span><b>New track</b><small>Start from a blank field</small></button>
+          <button class="tile" type="button" data-surprise style="--c:#c77dff"><span class="ico">🎲</span><b>Surprise me</b><small>A random track to tweak</small></button>
+          <button class="tile" type="button" data-go="codes" style="--c:#2ec4b6"><span class="ico">📋</span><b>Play a code</b><small>Race a friend's track or ghost</small></button>
         </div>
-        ${mine.length ? '' : '<p class="muted-note" style="margin-top:14px">Tracks you build are saved on this device. Races on them don\'t earn coins or records.</p>'}`,
+        ${mine.length ? `<p class="section-title">Your tracks · ${mine.length}</p><div class="track-grid">${cards}</div>` : '<p class="muted-note" style="margin-top:14px">Tracks you build are saved on this device. Share one as a code and your friends can race it, and send you their ghost laps back.</p>'}`,
       wire: el => {
         el.querySelector('[data-new]').addEventListener('click', () => openEditor(null));
+        el.querySelector('[data-surprise]').addEventListener('click', () => openEditor(null, { surprise: true }));
         el.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => openEditor(findTrack(b.dataset.edit))));
         el.querySelectorAll('[data-race]').forEach(b => b.addEventListener('click', () => startRace({ mode: 'quick', track: findTrack(b.dataset.race), laps: quickPick.laps, level: menuLevel })));
+        el.querySelectorAll('[data-trial]').forEach(b => b.addEventListener('click', () => {
+          quickPick.trackId = b.dataset.trial;
+          go('trial');
+        }));
+        el.querySelectorAll('[data-share]').forEach(b => b.addEventListener('click', () => {
+          const t = findTrack(b.dataset.share);
+          showCode(`Track code · ${esc(t.name)}`, Share.encodeTrack(layoutOf(t)), 'Friends paste this into <b>Play a code</b> to race your track. Send your best lap too, so they have a ghost to chase.');
+        }));
         el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
           const t = findTrack(b.dataset.del);
           if (!confirm(`Delete "${t.name}"?`)) return;
@@ -2391,32 +2672,72 @@
   }
 
   function forgetRecords(id) {
-    for (const key of [lapKey(id), ...[1, 2, 3, 5].flatMap(n => [timeKey(id, n), ghostKey(id, n)])]) Arcade.save(key, null);
+    for (const key of [lapKey(id), lapGhostKey(id), ...[1, 2, 3, 5].flatMap(n => [timeKey(id, n), ghostKey(id, n)])]) Arcade.save(key, null);
   }
 
   // ---------- Track editor ----------
 
   const editLayer = makeCanvas(W * LAYER_SCALE, H * LAYER_SCALE);
+  const GRID = 20;
+  const EXTRA_PROPS = ['cone', 'tyrestack', 'flag'];
+  const MAX_ROAD_ITEMS = 24, MAX_PROPS = 40, MAX_CORNERS = 30;
+  const TOOLS = ['road', 'boost', 'ramp', 'cp', 'prop', 'erase'];
+  const TOOL_HELP = {
+    road: 'Click to add a corner (on the road it splits that stretch) · drag corners to move · right-click deletes',
+    boost: 'Click the road to drop a boost pad · drag it along the road · right-click deletes',
+    ramp: 'Click the road to place a ramp · it needs a straight after it to land on',
+    cp: 'Click the road to place a checkpoint · you get a split time there against your ghost',
+    prop: 'Click the grass to place scenery · click Scenery again to switch what you place',
+    erase: 'Click a corner, piece or prop to remove it',
+  };
+  let testEdit = null;   // the editor, kept while you test-drive its track
+
+  // Tidies items from a save or a code: known kinds only, in range, and not too many.
+  function cleanItems(items) {
+    const out = [];
+    let road = 0, props = 0;
+    for (const it of items || []) {
+      if (!it || !Share.KINDS.includes(it.k)) continue;
+      if (Share.isRoad(it.k)) {
+        if (road++ >= MAX_ROAD_ITEMS) continue;
+        out.push({ k: it.k, u: (((+it.u || 0) % 1) + 1) % 1, o: it.k === 'boost' ? clamp(+it.o || 0, -0.55, 0.55) : 0 });
+      } else {
+        if (props++ >= MAX_PROPS) continue;
+        out.push({ k: it.k, x: clamp(Math.round(+it.x || 0), 8, W - 8), y: clamp(Math.round(+it.y || 0), 8, H - 8) });
+      }
+    }
+    return out;
+  }
+
+  const propKinds = () => [...new Set(D.THEMES[edit.theme].scenery), ...EXTRA_PROPS];
+  const snapPt = (x, y, grid = edit.snap) => {
+    const g = grid ? GRID : 4;
+    return [clamp(Math.round(x / g) * g, 20, W - 20), clamp(Math.round(y / g) * g, 20, H - 20)];
+  };
 
   // Corners are placed in driving order; a new one goes in right after the selected corner.
-  function openEditor(t) {
+  function openEditor(t, opts = {}) {
     state = 'edit';
     const points = t ? t.points.map(p => [...p]) : [];
     edit = {
       id: t ? t.id : null,
       name: t ? t.name : `My Track ${customTracks().length + 1}`,
       theme: Math.max(0, D.THEMES.findIndex(th => th.id === (t && t.theme))),
-      points, history: [], sel: points.length - 1, drag: -1, moved: false,
+      points, items: t ? cleanItems(t.items) : [], history: [], sel: points.length - 1, drag: -1, dragItem: -1, moved: false,
+      tool: 'road', prop: 0, snap: Arcade.load('racer:edsnap', true), hover: null, hint: null, dirty: false,
     };
     ui.hide();
     setView('edit');
     canvas.style.touchAction = 'none';
     snapCamera = true;
+    if (opts.surprise) surprise(false);
+    setTool('road');
     refreshEditor();
   }
 
   function closeEditor() {
     edit = null;
+    testEdit = null;
     canvas.style.touchAction = '';
     state = 'menu';
     setView('menu');
@@ -2424,7 +2745,21 @@
     go('builder');
   }
 
-  // A quick drawing of the layout (the full scenery is built when you race it).
+  // Back from a test drive, exactly where you left off.
+  function backToEditor() {
+    S.stopCar();
+    ui.hide();
+    edit = testEdit;
+    testEdit = null;
+    setup = null;
+    state = 'edit';
+    setView('edit');
+    canvas.style.touchAction = 'none';
+    snapCamera = true;
+    refreshEditor();
+  }
+
+  // A quick drawing of the layout while you drag (the full scenery is drawn when you let go).
   function renderEditTrack(theme, p) {
     const c = editLayer.getContext('2d');
     c.setTransform(LAYER_SCALE, 0, 0, LAYER_SCALE, 0, 0);
@@ -2454,62 +2789,269 @@
     c.setLineDash([]);
   }
 
-  function refreshEditor() {
+  // The real thing: kerbs, grandstand, scenery, exactly as it will look in a race. Pieces and
+  // hand-placed props are drawn live on top by drawEditor, so they can be dragged smoothly.
+  function renderEditScene() {
+    const th = D.THEMES[edit.theme];
+    const p = edit.check.path;
+    if (!p) return renderEditTrack(th, null);
+    const c = editLayer.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, editLayer.width, editLayer.height);
+    c.setTransform(LAYER_SCALE, 0, 0, LAYER_SCALE, 0, 0);
+    const sc = A.buildScene(c, { id: 'edit', theme: th.id, points: edit.points, items: edit.items }, p, radii(p), W, H);
+    sc.props = sc.props.filter(pr => !pr.placed);
+    sc.pieces = [];
+    A.drawScene(c, sc);
+  }
+
+  // Where a builder item sits right now: road pieces follow the road as corners move.
+  function itemPos(it, p = edit.check.path) {
+    if (!Share.isRoad(it.k)) return { x: it.x, y: it.y, a: 0, i: -1 };
+    if (!p) return null;
+    const n = p.length, i = ((Math.round(it.u * n) % n) + n) % n, pt = p[i];
+    const o = (it.o || 0) * (TRACK_W / 2);
+    return { x: pt.x + Math.cos(pt.a + Math.PI / 2) * o, y: pt.y + Math.sin(pt.a + Math.PI / 2) * o, a: pt.a, i, o };
+  }
+
+  function nearestOnPath(x, y, p = edit.check.path) {
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < p.length; i++) {
+      const d = (p[i].x - x) ** 2 + (p[i].y - y) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    const pt = p[best];
+    return { i: best, d: Math.sqrt(bestD), side: (x - pt.x) * Math.cos(pt.a + Math.PI / 2) + (y - pt.y) * Math.sin(pt.a + Math.PI / 2) };
+  }
+
+  // Which stretch between corners a click lands nearest (straight-line distance is plenty).
+  function nearestSegment(x, y) {
+    const pts = edit.points;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+      const L = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
+      const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L, 0, 1);
+      const d = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return { i: best, d: bestD };
+  }
+
+  // Rules for the pieces, on top of core.js's rules for the road itself. Returns the first
+  // problem ({ msg, bad: [points], item: index }) or null.
+  function itemIssues(points, p, items) {
+    if (!p) return null;
+    const n = p.length, rr = radii(p);
+    const road = items.map((it, idx) => ({ it, idx, pos: Share.isRoad(it.k) ? itemPos(it, p) : null })).filter(r => r.pos).sort((a, b) => a.pos.i - b.pos.i);
+    for (const r of road) {
+      if (r.pos.i > n - 22 || r.pos.i < 6) return { msg: 'Keep pieces off the start grid', bad: [r.pos], item: r.idx };
+    }
+    for (let k = 0; k < road.length - 1; k++) {
+      if (road[k + 1].pos.i - road[k].pos.i < 8) return { msg: 'Two road pieces are too close together', bad: [road[k + 1].pos], item: road[k + 1].idx };
+    }
+    for (const r of road) {
+      if (r.it.k !== 'ramp') continue;
+      for (let k = -4; k < 45; k++) {
+        if (rr[(r.pos.i + k + n) % n] < 140) return { msg: 'A ramp needs a straight after it to land on', bad: [r.pos], item: r.idx };
+      }
+    }
+    return null;
+  }
+
+  function refreshEditor(quick = false) {
     edit.check = checkTrack(edit.points);
-    renderEditTrack(D.THEMES[edit.theme], edit.check.path);
+    edit.issue = edit.check.ok ? itemIssues(edit.points, edit.check.path, edit.items) : null;
+    edit.canSave = edit.check.ok && !edit.issue;
+    // A start on a sharp bend still works, but the grid looks odd: a tip, not a rule.
+    edit.warn = '';
+    if (edit.check.path) {
+      const p = edit.check.path, n = p.length, rr = radii(p);
+      for (let k = -18; k <= 6; k++) if (rr[(k + n) % n] < 70) { edit.warn = 'Tip: put S on a straighter bit for a clean start'; break; }
+    }
+    if (quick) renderEditTrack(D.THEMES[edit.theme], edit.check.path);
+    else renderEditScene();
     $('ed-undo').disabled = !edit.history.length;
     $('ed-delete').disabled = edit.sel < 0;
-    $('ed-save').disabled = !edit.check.ok;
+    $('ed-save').disabled = $('ed-test').disabled = $('ed-share').disabled = !edit.canSave;
     $('ed-theme').textContent = `Theme: ${D.THEMES[edit.theme].name}`;
+    $('ed-snap').textContent = `Grid: ${edit.snap ? 'On' : 'Off'}`;
+    $('ed-snap').setAttribute('aria-pressed', edit.snap);
+    $('ed-prop').textContent = edit.tool === 'prop' ? propName(propKinds()[edit.prop % propKinds().length]) : 'Scenery';
+  }
+  const propName = k => ({ tyrestack: 'Tyres', snowpine: 'Snowy pine', building: 'Building', flowers: 'Flowers' }[k] || k[0].toUpperCase() + k.slice(1));
+
+  function setTool(tool) {
+    if (edit.tool === 'prop' && tool === 'prop') edit.prop = (edit.prop + 1) % propKinds().length;
+    edit.tool = tool;
+    document.querySelectorAll('#editor [data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
+    if (edit.check) refreshEditor(true);
+  }
+
+  function hint(text) {
+    edit.hint = { text, t: performance.now() };
+    S.sfx.back();
   }
 
   function remember() {
-    edit.history.push(edit.points.map(p => [...p]));
-    if (edit.history.length > 60) edit.history.shift();
+    edit.history.push({ points: edit.points.map(p => [...p]), items: edit.items.map(i => ({ ...i })) });
+    if (edit.history.length > 80) edit.history.shift();
+    edit.dirty = true;
   }
 
   function toWorld(e) {
     const r = canvas.getBoundingClientRect();
     const x = (e.clientX - r.left - (cw / 2 - cam.x * cam.z)) / cam.z;
     const y = (e.clientY - r.top - (ch / 2 - cam.y * cam.z)) / cam.z;
-    return [clamp(x, 20, W - 20), clamp(y, 20, H - 20)];
+    return [clamp(x, 8, W - 8), clamp(y, 8, H - 8)];
   }
 
+  // What's under the pointer: a corner, or an item (road pieces when `road`, props when not).
+  function hitTest(x, y, { corners = true, road = true, props = true } = {}) {
+    const reach = Math.max(14, 18 / cam.z);
+    let corner = -1, item = -1, best = Infinity;
+    if (corners) edit.points.forEach((p, i) => {
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d < reach && d < best) { corner = i; best = d; }
+    });
+    edit.items.forEach((it, i) => {
+      if (Share.isRoad(it.k) ? !road : !props) return;
+      const pos = itemPos(it);
+      if (!pos) return;
+      const d = Math.hypot(pos.x - x, pos.y - y);
+      if (d < (Share.isRoad(it.k) ? 22 : 14) && d < best) { item = i; corner = -1; best = d; }
+    });
+    return { corner, item };
+  }
+
+  canvas.addEventListener('contextmenu', e => { if (state === 'edit') e.preventDefault(); });
   canvas.addEventListener('pointerdown', e => {
     if (state !== 'edit' || !$('overlay').hidden) return;
     e.preventDefault();
     const [x, y] = toWorld(e);
-    const reach = Math.max(14, 18 / cam.z);
-    let hit = -1, hitD = reach;
-    edit.points.forEach((p, i) => {
-      const d = Math.hypot(p[0] - x, p[1] - y);
-      if (d < hitD) { hit = i; hitD = d; }
-    });
+    const tool = e.button === 2 ? 'erase' : edit.tool;
+    const p = edit.check.path;
     remember();
-    if (hit >= 0) {
-      edit.sel = edit.drag = hit;
-      edit.moved = false;
-      canvas.setPointerCapture(e.pointerId);
-    } else if (edit.points.length < 30) {
-      edit.points.splice(edit.sel + 1, 0, [Math.round(x), Math.round(y)]);
-      edit.sel++;
-      S.sfx.tick();
+    let keep = true;
+    if (tool === 'erase') {
+      const hit = hitTest(x, y);
+      if (hit.item >= 0) edit.items.splice(hit.item, 1);
+      else if (hit.corner >= 0) {
+        edit.points.splice(hit.corner, 1);
+        edit.sel = Math.min(edit.sel, edit.points.length - 1);
+      } else keep = false;
+      if (keep) Arcade.tone({ freq: 300, to: 160, dur: 0.08, type: 'square', vol: 0.03 });
+    } else if (tool === 'road') {
+      const hit = hitTest(x, y, { road: false, props: false });
+      if (hit.corner >= 0) {
+        edit.sel = edit.drag = hit.corner;
+        edit.moved = false;
+        canvas.setPointerCapture(e.pointerId);
+        keep = false; // only a move is worth an undo step (pointerup decides)
+        edit.history.push(edit.history.pop());
+      } else if (edit.points.length < MAX_CORNERS) {
+        // On the road: split that stretch. In the open: carry on from the selected corner.
+        let at = edit.sel;
+        if (p && edit.points.length >= 3) {
+          const seg = nearestSegment(x, y);
+          if (nearestOnPath(x, y).d < TRACK_W / 2 + 6) at = seg.i;
+        }
+        edit.points.splice(at + 1, 0, snapPt(x, y));
+        edit.sel = at + 1;
+        edit.drag = edit.sel;  // keep holding to place it exactly
+        edit.moved = true;
+        canvas.setPointerCapture(e.pointerId);
+        S.sfx.tick();
+      } else {
+        keep = false;
+        hint(`That's the most corners a track can have (${MAX_CORNERS})`);
+      }
+    } else if (tool === 'prop') {
+      const hit = hitTest(x, y, { corners: false, road: false });
+      if (hit.item >= 0) {
+        edit.dragItem = hit.item;
+        edit.moved = false;
+        canvas.setPointerCapture(e.pointerId);
+      } else if (p && nearestOnPath(x, y).d < TRACK_W / 2 + 8) {
+        keep = false;
+        hint('Scenery goes on the grass, not the road');
+      } else if (edit.items.filter(i => !Share.isRoad(i.k)).length >= MAX_PROPS) {
+        keep = false;
+        hint(`That's plenty of scenery (${MAX_PROPS} max)`);
+      } else {
+        const kinds = propKinds();
+        edit.items.push({ k: kinds[edit.prop % kinds.length], x: Math.round(x), y: Math.round(y) });
+        edit.dragItem = edit.items.length - 1;
+        edit.moved = true;
+        canvas.setPointerCapture(e.pointerId);
+        Arcade.tone({ freq: 520, to: 700, dur: 0.06, type: 'triangle', vol: 0.03 });
+      }
     } else {
-      edit.history.pop();
+      // Road pieces: boost pads, ramps, checkpoints.
+      const hit = hitTest(x, y, { corners: false, props: false });
+      const near = p ? nearestOnPath(x, y) : null;
+      if (hit.item >= 0) {
+        edit.dragItem = hit.item;
+        edit.moved = false;
+        canvas.setPointerCapture(e.pointerId);
+      } else if (!near || near.d > TRACK_W / 2 + 24) {
+        keep = false;
+        hint(p ? 'Click on the road to place it' : 'Draw a road first (Road tool)');
+      } else if (edit.items.filter(i => Share.isRoad(i.k)).length >= MAX_ROAD_ITEMS) {
+        keep = false;
+        hint(`That's the most road pieces a track can have (${MAX_ROAD_ITEMS})`);
+      } else {
+        edit.items.push({ k: tool, u: near.i / p.length, o: tool === 'boost' ? clamp(near.side / (TRACK_W / 2), -0.55, 0.55) : 0 });
+        edit.dragItem = edit.items.length - 1;
+        edit.moved = true;
+        canvas.setPointerCapture(e.pointerId);
+        Arcade.tone({ freq: tool === 'boost' ? 600 : 440, to: tool === 'boost' ? 1000 : 660, dur: 0.08, type: 'triangle', vol: 0.04 });
+      }
     }
-    refreshEditor();
+    if (!keep && edit.drag < 0 && edit.dragItem < 0) edit.history.pop();
+    refreshEditor(edit.drag >= 0 || edit.dragItem >= 0);
   });
   canvas.addEventListener('pointermove', e => {
-    if (!edit || edit.drag < 0) return;
+    if (!edit || state !== 'edit') return;
     const [x, y] = toWorld(e);
-    edit.points[edit.drag] = [Math.round(x), Math.round(y)];
-    edit.moved = true;
-    refreshEditor();
+    edit.hover = { x, y };
+    if (edit.drag >= 0) {
+      const np = snapPt(x, y);
+      if (np[0] !== edit.points[edit.drag][0] || np[1] !== edit.points[edit.drag][1]) {
+        edit.points[edit.drag] = np;
+        edit.moved = true;
+        refreshEditor(true);
+      }
+    } else if (edit.dragItem >= 0) {
+      const it = edit.items[edit.dragItem];
+      if (Share.isRoad(it.k)) {
+        const p = edit.check.path;
+        if (!p) return;
+        const near = nearestOnPath(x, y);
+        it.u = near.i / p.length;
+        if (it.k === 'boost') it.o = clamp(near.side / (TRACK_W / 2), -0.55, 0.55);
+      } else {
+        it.x = Math.round(x);
+        it.y = Math.round(y);
+      }
+      edit.moved = true;
+      refreshEditor(true);
+    }
   });
+  canvas.addEventListener('pointerleave', () => { if (edit) edit.hover = null; });
   for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => {
-    if (!edit || edit.drag < 0) return;
-    if (!edit.moved) edit.history.pop(); // just selecting a corner isn't worth an undo step
+    if (!edit || (edit.drag < 0 && edit.dragItem < 0)) return;
+    if (!edit.moved) edit.history.pop(); // just selecting isn't worth an undo step
+    // Scenery dropped onto the road goes back to the grass (or away, if it was new).
+    if (edit.dragItem >= 0) {
+      const it = edit.items[edit.dragItem];
+      if (!Share.isRoad(it.k) && edit.check.path && nearestOnPath(it.x, it.y).d < TRACK_W / 2 + 8) {
+        edit.items.splice(edit.dragItem, 1);
+        hint('Scenery can\'t go on the road');
+      }
+    }
     edit.drag = -1;
+    edit.dragItem = -1;
     refreshEditor();
   });
 
@@ -2524,9 +3066,92 @@
 
   function undo() {
     if (!edit.history.length) return;
-    edit.points = edit.history.pop();
+    const h = edit.history.pop();
+    edit.points = h.points;
+    edit.items = h.items;
     edit.sel = Math.min(edit.sel, edit.points.length - 1);
     refreshEditor();
+  }
+
+  // A random track: corners round a wobbly ring, the start on the middle of the longest
+  // straight, then a few pieces and props. Retries until the road rules pass.
+  function randomLayout() {
+    for (let tries = 0; tries < 400; tries++) {
+      const n = 6 + Math.floor(Math.random() * 6);
+      const rot = Math.random() * Math.PI * 2;
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        const a = rot + (i / n) * Math.PI * 2 + Arcade.rand(-0.22, 0.22);
+        const r = Arcade.rand(0.45, 1);
+        pts.push(snapPt(400 + Math.cos(a) * 320 * r, 280 + Math.sin(a) * 210 * r, true));
+      }
+      let li = 0, ld = 0;
+      pts.forEach((p, i) => {
+        const q = pts[(i + 1) % n], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (d > ld) { ld = d; li = i; }
+      });
+      const a = pts[li], b = pts[(li + 1) % n];
+      let ordered = [snapPt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, true), ...pts.slice(li + 1), ...pts.slice(0, li + 1)];
+      if (Math.random() < 0.5) ordered = [ordered[0], ...ordered.slice(1).reverse()];
+      const check = checkTrack(ordered);
+      if (check.ok) return { points: ordered, path: check.path };
+    }
+    return null;
+  }
+
+  function randomItems(points, p) {
+    const n = p.length, rr = radii(p);
+    const straight = (i, len) => { for (let k = -4; k < len; k++) if (rr[(i + k + n) % n] < 160) return false; return true; };
+    const spots = [];
+    for (let i = 24; i < n - 40; i += 3) if (straight(i, 45)) spots.push(i);
+    const items = [];
+    if (spots.length) items.push({ k: 'ramp', u: Arcade.pick(spots) / n, o: 0 });
+    for (let k = 0; k < 2; k++) {
+      const i = 24 + Math.floor(Math.random() * (n - 60));
+      if (rr[i] > 150) items.push({ k: 'boost', u: i / n, o: Arcade.rand(-0.35, 0.35) });
+    }
+    for (const f of [0.25, 0.5, 0.75]) items.push({ k: 'cp', u: f, o: 0 });
+    const kinds = [...new Set(D.THEMES[edit.theme].scenery), ...EXTRA_PROPS];
+    for (let tries = 0, placed = 0; tries < 80 && placed < 6; tries++) {
+      const x = Arcade.rand(30, W - 30), y = Arcade.rand(30, H - 30);
+      if (nearestOnPath(x, y, p).d < TRACK_W / 2 + 26) continue;
+      items.push({ k: Arcade.pick(kinds), x: Math.round(x), y: Math.round(y) });
+      placed++;
+    }
+    // Drop whatever breaks a rule until the rest is fine.
+    for (let k = 0; k < 12; k++) {
+      const bad = itemIssues(points, p, items);
+      if (!bad) break;
+      items.splice(bad.item, 1);
+    }
+    return items;
+  }
+
+  function surprise(undoable = true) {
+    const lay = randomLayout();
+    if (!lay) return hint('Couldn\'t make one. Try again!');
+    if (undoable) remember();
+    edit.theme = Math.floor(Math.random() * D.THEMES.length);
+    edit.points = lay.points;
+    edit.items = randomItems(lay.points, lay.path);
+    edit.sel = edit.points.length - 1;
+    edit.name = edit.id ? edit.name : Arcade.pick(['Twisty', 'Turbo', 'Pocket', 'Zigzag', 'Comet', 'Rocket', 'Lucky', 'Wild']) + ' ' + Arcade.pick(['Loop', 'Ring', 'Run', 'Raceway', 'Circuit', 'Dash', 'Speedway']);
+    if (undoable) {
+      Arcade.tone({ freq: 400, to: 1200, dur: 0.18, type: 'triangle', vol: 0.05 });
+      refreshEditor();
+    }
+  }
+
+  function editedTrack() {
+    return { name: edit.name, theme: D.THEMES[edit.theme].id, points: edit.points.map(p => [...p]), items: cleanItems(edit.items) };
+  }
+
+  function testDrive() {
+    if (!edit.canSave) return hint(edit.check.ok ? edit.issue.msg : edit.check.msg);
+    testEdit = edit;
+    canvas.style.touchAction = '';
+    startRace({ mode: 'trial', track: { ...editedTrack(), id: 'test', name: edit.name || 'Test drive', custom: true, test: true }, laps: 3, level: menuLevel });
+    banner('TEST DRIVE', 'Esc to pause · back to the editor any time');
   }
 
   const tools = {
@@ -2535,38 +3160,70 @@
     'ed-reverse': () => {
       if (edit.points.length < 2) return;
       remember();
-      // Keep the first corner as the start line, but drive the other way round.
+      // Keep the first corner as the start line, but drive the other way round. Road pieces
+      // stay put on the road.
+      const before = edit.check.path;
+      const pos = before ? edit.items.map(it => (Share.isRoad(it.k) ? itemPos(it, before) : null)) : [];
       edit.points = [edit.points[0], ...edit.points.slice(1).reverse()];
       edit.sel = edit.sel > 0 ? edit.points.length - edit.sel : edit.sel;
+      const after = checkTrack(edit.points).path;
+      if (after) edit.items.forEach((it, i) => {
+        if (!pos[i]) return;
+        const near = nearestOnPath(pos[i].x, pos[i].y, after);
+        it.u = near.i / after.length;
+        if (it.k === 'boost') it.o = -it.o;
+      });
       refreshEditor();
+    },
+    'ed-snap': () => {
+      edit.snap = !edit.snap;
+      Arcade.save('racer:edsnap', edit.snap);
+      refreshEditor(true);
     },
     'ed-theme': () => {
       edit.theme = (edit.theme + 1) % D.THEMES.length;
+      edit.prop = 0;
       refreshEditor();
     },
+    'ed-random': () => surprise(true),
     'ed-clear': () => {
-      if (!edit.points.length) return;
+      if (!edit.points.length && !edit.items.length) return;
       remember();
       edit.points = [];
+      edit.items = [];
       edit.sel = -1;
       refreshEditor();
     },
-    'ed-save': () => { if (edit.check.ok) askName(); },
-    'ed-exit': closeEditor,
+    'ed-test': testDrive,
+    'ed-share': () => {
+      if (!edit.canSave) return;
+      showCode(`Track code · ${esc(edit.name)}`, Share.encodeTrack(editedTrack()), `Friends paste this into <b>Play a code</b> to race it.${edit.dirty || !edit.id ? ' Save it too, so you can race it later.' : ''}`);
+    },
+    'ed-save': () => { if (edit.canSave) askName(); },
+    'ed-exit': () => {
+      if (edit.dirty && !confirm('Leave without saving your changes?')) return;
+      closeEditor();
+    },
   };
   for (const [id, fn] of Object.entries(tools)) {
     $(id).addEventListener('click', () => {
       $(id).blur();
-      if (state === 'edit') fn();
+      if (state === 'edit' && $('overlay').hidden) fn();
     });
   }
+  document.querySelectorAll('#editor [data-tool]').forEach(b => b.addEventListener('click', () => {
+    b.blur();
+    if (state !== 'edit') return;
+    S.sfx.tick();
+    setTool(b.dataset.tool);
+  }));
 
   function askName(error = '') {
     ui.show({
       title: edit.id ? 'Save changes' : 'Name your track',
       html: `<div class="menu"><input class="field" id="track-name" maxlength="24" autocomplete="off" aria-label="Track name" value="${esc(edit.name)}"></div>
-        <p class="error">${error}</p>
-        ${edit.id ? '<p class="muted-note">Saving clears this track\'s best times and ghost, since the layout changed.</p>' : ''}`,
+        <p class="error">${esc(error)}</p>
+        ${edit.id ? '<p class="muted-note">If the layout changed, saving clears this track\'s best times and ghosts.</p>' : ''}`,
       button: 'Save track',
       onAction: saveTrack,
       onRender: panel => {
@@ -2584,25 +3241,25 @@
   }
 
   function saveTrack() {
-    const name = $('track-name').value.trim();
-    if (!name) return askName('Give your track a name.');
+    const raw = $('track-name').value.trim();
+    if (!raw) return askName('Give your track a name.');
+    const res = typeof Filter !== 'undefined' ? Filter.check(raw, 24) : { text: raw };
+    if (res.error || !res.text) return askName(res.error || 'Give your track a name.');
     const stored = Arcade.load('tracks', []);
-    const t = {
-      id: edit.id || 'custom-' + Date.now().toString(36),
-      name,
-      theme: D.THEMES[edit.theme].id,
-      points: edit.points.map(p => [Math.round(p[0]), Math.round(p[1])]),
-    };
+    const t = { id: edit.id || 'custom-' + Date.now().toString(36), ...editedTrack(), name: res.text };
     const at = stored.findIndex(s => s.id === t.id);
     if (at >= 0) {
+      if (Share.trackSig(layoutOf(stored[at])) !== Share.trackSig(t)) forgetRecords(t.id);
+      t.by = stored[at].by || '';
       stored[at] = t;
-      forgetRecords(t.id);
     } else {
       stored.push(t);
     }
     Arcade.save('tracks', stored);
+    edit.dirty = false;
     ui.hide();
     closeEditor();
+    Arcade.toast('Track saved', `${t.name} · share it from the builder`);
   }
 
   function drawEditor() {
@@ -2612,12 +3269,23 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(worldMatrix());
     ctx.drawImage(editLayer, 0, 0, W, H);
-    const { points, sel, check } = edit;
+    const { points, sel, check, tool } = edit;
+    const now = performance.now();
+
+    // Snap grid: faint lines every grid step.
+    if (edit.snap && tool === 'road') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 1 / cam.z;
+      ctx.beginPath();
+      for (let x = GRID; x < W; x += GRID) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+      for (let y = GRID; y < H; y += GRID) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+      ctx.stroke();
+    }
 
     // Driving direction, shown as chevrons along the road.
     if (check.path) {
       const p = check.path;
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
       for (let i = Math.floor(p.length / 16); i < p.length; i += Math.max(1, Math.floor(p.length / 8))) {
         ctx.save();
         ctx.translate(p[i].x, p[i].y);
@@ -2631,22 +3299,42 @@
         ctx.restore();
       }
     }
+
+    // Pieces and props, live so they can be dragged.
+    const th = D.THEMES[edit.theme];
+    edit.items.forEach((it, i) => {
+      const pos = itemPos(it);
+      if (!pos) return;
+      if (Share.isRoad(it.k)) A.drawPiece(ctx, { k: it.k, x: pos.x, y: pos.y, a: pos.a }, th.night);
+      else A.drawProp(ctx, { kind: it.k, x: pos.x, y: pos.y, s: 1, r: (i * 1.7) % 6.28, hue: (i * 0.37) % 1 }, th);
+      if (i === edit.dragItem) {
+        ctx.strokeStyle = '#ffc53d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, Share.isRoad(it.k) ? 24 : 15, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
+
     // Trouble spots, filled as one shape so overlapping marks don't stack up darker.
-    ctx.fillStyle = 'rgba(255,60,60,0.4)';
+    const bad = [...check.bad, ...(edit.issue ? edit.issue.bad : [])];
+    ctx.fillStyle = `rgba(255,60,60,${0.32 + 0.12 * Math.sin(now / 160)})`;
     ctx.beginPath();
-    for (const b of check.bad) {
+    for (const b of bad) {
       ctx.moveTo(b.x + 26, b.y);
       ctx.arc(b.x, b.y, 26, 0, Math.PI * 2);
     }
     ctx.fill();
 
-    // Outline joining the corners, with the gap after the selected corner (where the next one goes) dashed.
+    // Corners: bold with the Road tool, faded with the others so pieces are easy to see.
+    const roadTool = tool === 'road' || tool === 'erase';
+    ctx.globalAlpha = roadTool ? 1 : 0.45;
     if (points.length > 1) {
       ctx.lineWidth = 1.5;
       for (let i = 0; i < points.length; i++) {
         const a = points[i], b = points[(i + 1) % points.length];
-        ctx.strokeStyle = i === sel ? 'rgba(255,197,61,0.9)' : 'rgba(255,255,255,0.35)';
-        ctx.setLineDash(i === sel ? [6, 6] : []);
+        ctx.strokeStyle = i === sel && roadTool ? 'rgba(255,197,61,0.9)' : 'rgba(255,255,255,0.35)';
+        ctx.setLineDash(i === sel && roadTool ? [6, 6] : []);
         ctx.beginPath();
         ctx.moveTo(a[0], a[1]);
         ctx.lineTo(b[0], b[1]);
@@ -2658,29 +3346,386 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     points.forEach((p, i) => {
-      ctx.fillStyle = i === sel ? '#ffc53d' : '#fff';
+      ctx.fillStyle = i === 0 ? '#3ddc84' : i === sel && roadTool ? '#ffc53d' : '#fff';
       ctx.strokeStyle = '#111';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(p[0], p[1], i === 0 ? 11 : 9, 0, Math.PI * 2);
+      ctx.arc(p[0], p[1], i === 0 ? 12 : 9, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#111';
       ctx.fillText(i === 0 ? 'S' : i + 1, p[0], p[1] + 0.5);
     });
+    if (points.length && roadTool) tag('START', points[0][0], points[0][1] - 20, '#3ddc84');
+    ctx.globalAlpha = 1;
 
-    // Status message, in screen space so it stays readable at any zoom.
+    // What a click would do right now.
+    const hv = edit.hover;
+    if (hv && edit.drag < 0 && edit.dragItem < 0 && $('overlay').hidden) {
+      ctx.globalAlpha = 0.6;
+      if (tool === 'road' && points.length < MAX_CORNERS && hitTest(hv.x, hv.y, { road: false, props: false }).corner < 0) {
+        const [sx, sy] = snapPt(hv.x, hv.y);
+        ctx.fillStyle = '#ffc53d';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (['boost', 'ramp', 'cp'].includes(tool) && check.path) {
+        const near = nearestOnPath(hv.x, hv.y);
+        if (near.d < TRACK_W / 2 + 24) {
+          const pos = itemPos({ k: tool, u: near.i / check.path.length, o: tool === 'boost' ? clamp(near.side / (TRACK_W / 2), -0.55, 0.55) : 0 });
+          A.drawPiece(ctx, { k: tool, x: pos.x, y: pos.y, a: pos.a }, th.night);
+        }
+      } else if (tool === 'prop') {
+        const kinds = propKinds();
+        A.drawProp(ctx, { kind: kinds[edit.prop % kinds.length], x: hv.x, y: hv.y, s: 1, r: 0, hue: 0.5 }, th);
+      } else if (tool === 'erase') {
+        ctx.strokeStyle = '#ff5d5d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hv.x, hv.y, 12, 0, Math.PI * 2);
+        ctx.moveTo(hv.x - 6, hv.y - 6); ctx.lineTo(hv.x + 6, hv.y + 6);
+        ctx.moveTo(hv.x + 6, hv.y - 6); ctx.lineTo(hv.x - 6, hv.y + 6);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Status pill (checklist or the first problem) and tool help, in screen space.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const msg = check.ok ? `Looks good · ${Math.round(check.length)} px per lap · press Save to race it` : check.msg;
-    ctx.font = '600 13px system-ui, sans-serif';
-    const w = Math.min(cw - 16, ctx.measureText(msg).width + 24);
-    ctx.fillStyle = 'rgba(14,16,20,0.85)';
+    const fresh = edit.hint && now - edit.hint.t < 1800;
+    const pcs = edit.items.filter(i => Share.isRoad(i.k)).length;
+    const msg = fresh ? edit.hint.text
+      : !check.ok ? check.msg
+      : edit.issue ? edit.issue.msg
+      : `✓ Loop closed  ✓ Start line  ✓ ${Math.round(check.length)} px lap${pcs ? `  ✓ ${pcs} piece${pcs > 1 ? 's' : ''}` : ''}  ·  Test drive or save it`;
+    const good = !fresh && edit.canSave;
+    ctx.font = '700 13px system-ui, sans-serif';
+    const w = Math.min(cw - 16, ctx.measureText(msg).width + 28);
+    ctx.fillStyle = 'rgba(14,16,20,0.88)';
     ctx.beginPath();
-    ctx.roundRect(cw / 2 - w / 2, 10, w, 28, 8);
+    ctx.roundRect(cw / 2 - w / 2, 10, w, 30, 15);
     ctx.fill();
-    ctx.fillStyle = check.ok ? '#3ddc84' : '#fff';
-    ctx.fillText(msg, cw / 2, 24.5, w - 12);
+    ctx.fillStyle = good ? '#3ddc84' : fresh ? '#ffc53d' : check.ok || points.length < 3 ? '#fff' : '#ff8080';
+    ctx.fillText(msg, cw / 2, 25.5, w - 16);
+    const sub = edit.warn && good ? edit.warn : TOOL_HELP[tool];
+    ctx.font = '600 11.5px system-ui, sans-serif';
+    const w2 = Math.min(cw - 16, ctx.measureText(sub).width + 20);
+    ctx.fillStyle = 'rgba(14,16,20,0.7)';
+    ctx.beginPath();
+    ctx.roundRect(cw / 2 - w2 / 2, ch - 32, w2, 24, 12);
+    ctx.fill();
+    ctx.fillStyle = edit.warn && good ? '#ffc53d' : 'rgba(255,255,255,0.8)';
+    ctx.fillText(sub, cw / 2, ch - 19.5, w2 - 12);
     ctx.textBaseline = 'alphabetic';
+  }
+
+  // ---------- Play a code ----------
+
+  const RIVAL_CARDS = 'racer:rivalCards';
+  const rivalCards = () => Arcade.load(RIVAL_CARDS, {});
+
+  // Your name, friend code and best lap on every built-in track, as one code.
+  function myCardCode() {
+    const me = Arcade.profile();
+    const times = {};
+    for (const t of D.ALL_TRACKS) {
+      const lap = Arcade.load(lapKey(t.id), null);
+      if (lap) times[t.id] = lap;
+    }
+    return { code: Share.encodeCard({ name: me.name, id: Online.enabled ? me.id : '', times }), count: Object.keys(times).length };
+  }
+  function shareMyCard(back) {
+    const { code, count } = myCardCode();
+    showCode('Your rival card', code, `Your name and ${count} best lap${count === 1 ? '' : 's'}. Friends paste it into <b>Rivals</b> or <b>Play a code</b> to compare times. Send a fresh one when you set new records.`, back);
+  }
+
+  function addRivalCard(code) {
+    const c = Share.decodeCard(code, D.ALL_TRACKS.map(t => t.id));
+    const me = Arcade.profile();
+    if (c.id && c.id === me.id) throw new Error('That\'s your own rival card!');
+    const name = safeName(c.name, 'Rival');
+    const idOk = c.id && typeof Friends !== 'undefined' && Friends.ID_RE.test(c.id);
+    const key = idOk ? c.id : 'card-' + Share.hash(name).toString(36);
+    const cards = rivalCards();
+    cards[key] = { name, times: c.times, id: idOk ? c.id : '', t: Date.now() };
+    Arcade.save(RIVAL_CARDS, cards);
+    if (idOk && Online.enabled && !Friends.get(c.id)) Friends.add(c.id, name);
+    rivalCache.delete(key);
+    return { key, name, count: Object.keys(c.times).length };
+  }
+
+  // Reads any kind of code and shows what it holds, with buttons to use it.
+  function readCode(text, out) {
+    const code = Share.clean(text);
+    const kind = Share.detect(code);
+    const fail = msg => { out.innerHTML = `<p class="error">${esc(msg)}</p>`; };
+    if (!code) return fail('');
+    if (!kind) {
+      if (typeof Friends !== 'undefined' && Friends.ID_RE.test(code)) {
+        if (!Friends.add(code, '')) return fail('That friend code didn\'t work.');
+        out.innerHTML = '<p class="ok-note">Friend added. Their online best laps show up in Rivals.</p><div class="menu"><button class="btn" type="button" data-go-rivals>See rivals</button></div>';
+        return out.querySelector('[data-go-rivals]').addEventListener('click', () => go('rivals'));
+      }
+      return fail('That doesn\'t look like a Pocket Racer code. Codes start with PRT1, PRG1 or PRR1.');
+    }
+    try {
+      if (kind === 'track') {
+        const lay = Share.decodeTrack(code);
+        const check = checkTrack(lay.points);
+        if (!check.ok) throw new Error(`That track can't be raced: ${check.msg.toLowerCase()}.`);
+        const have = findBySig(Share.trackSig(lay));
+        const t = have || importTrack(lay);
+        const pcs = (t.items || []).filter(i => Share.isRoad(i.k)).length;
+        out.innerHTML = `<div class="code-result"><canvas data-prev></canvas><div><p class="kind">🛣️ Track${have ? ' · already in your tracks' : ' · added to your tracks'}</p><h3>${esc(t.name)}</h3><p class="muted-note">${D.themeOf(t).name} · ${t.points.length} corners${pcs ? ` · ${pcs} road pieces` : ''}</p>
+          <div class="filters"><button class="chip" type="button" data-act="race" aria-pressed="true">🏁 Race rivals</button><button class="chip" type="button" data-act="trial">⏱️ Time trial</button><button class="chip" type="button" data-act="edit">Open in builder</button></div></div></div>`;
+        drawThumb(out.querySelector('[data-prev]'), t);
+        out.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => {
+          if (b.dataset.act === 'race') startRace({ mode: 'quick', track: t, laps: quickPick.laps, level: menuLevel });
+          else if (b.dataset.act === 'trial') { quickPick.trackId = t.id; go('trial'); }
+          else openEditor(t);
+        }));
+      } else if (kind === 'ghost') {
+        const { track: t, entry, older } = importGhost(code);
+        const mine = Arcade.load(lapGhostKey(t.id), null);
+        const diff = mine ? mine.time - entry.time : null;
+        out.innerHTML = `<div class="code-result"><canvas data-prev></canvas><div><p class="kind">👻 Ghost lap${older ? ' · you already had a faster one from them' : ''}</p><h3>${esc(entry.name)} · ${fmt(entry.time)}</h3><p class="muted-note">${esc(t.name)} · your best lap ${mine ? `${fmt(mine.time)} (${diff > 0 ? `${diff.toFixed(2)}s slower` : `${(-diff).toFixed(2)}s faster`})` : 'not set yet'}</p>
+          <div class="menu"><button class="btn" type="button" data-race-ghost>Race ${esc(entry.name)}'s ghost</button></div></div></div>`;
+        drawThumb(out.querySelector('[data-prev]'), t);
+        out.querySelector('[data-race-ghost]').addEventListener('click', () => {
+          ghostPick = 'code:' + entry.key;
+          Arcade.save('racer:ghostPick', ghostPick);
+          quickPick.trackId = t.id;
+          startRace({ mode: 'trial', track: t, laps: 3, level: menuLevel });
+        });
+      } else {
+        const r = addRivalCard(code);
+        rivalPick = r.key;
+        out.innerHTML = `<p class="ok-note">${esc(r.name)} is now one of your rivals (${r.count} lap time${r.count === 1 ? '' : 's'}).</p><div class="menu"><button class="btn" type="button" data-go-rivals>Compare times</button></div>`;
+        out.querySelector('[data-go-rivals]').addEventListener('click', () => go('rivals'));
+      }
+      S.sfx.select();
+    } catch (e) {
+      fail(e.message || 'That code didn\'t work.');
+    }
+  }
+
+  function codesView() {
+    const all = [...D.ALL_TRACKS, ...customTracks()];
+    const laps = all.map(t => ({ t, g: Arcade.load(lapGhostKey(t.id), null) })).filter(x => x.g);
+    const mine = customTracks();
+    return {
+      html: `${head('Play a code', 'Paste a code from a friend: a track, a ghost lap or a rival card.', 'builder')}
+        <div class="codes">
+          <div class="card code-in">
+            <div class="row"><input class="field" id="code-in" placeholder="Paste a code here (PRT1… PRG1… PRR1…)" autocomplete="off" spellcheck="false" aria-label="Code"><button class="btn" type="button" data-load>Load</button></div>
+            <div data-result><p class="muted-note">Track codes add the track to your builder. Ghost codes let you race a friend's best lap. Rival cards put their times next to yours.</p></div>
+          </div>
+          <div class="card code-out">
+            <p class="section-title" style="margin-top:0">Share yours</p>
+            <button class="btn secondary wide-btn" type="button" data-card>👥 My rival card</button>
+            <p class="section-title">Your best laps</p>
+            ${laps.length ? `<div class="code-rows">${laps.map(({ t, g }) => `<button class="rec-row" type="button" data-lap="${esc(t.id)}"><canvas data-thumb="${esc(t.id)}"></canvas><span><b>${esc(t.name)}</b><small>Ghost lap · tap to share</small></span><span class="t">${fmt(g.time)}</span></button>`).join('')}</div>` : '<p class="muted-note">Drive a lap without pressing boost and it\'s saved as a ghost you can share.</p>'}
+            ${mine.length ? `<p class="section-title">Your tracks</p><div class="code-rows">${mine.map(t => `<button class="rec-row" type="button" data-trk="${esc(t.id)}"><canvas data-thumb="${esc(t.id)}"></canvas><span><b>${esc(t.name)}</b><small>Track code · tap to share</small></span><span class="t">📤</span></button>`).join('')}</div>` : ''}
+          </div>
+        </div>`,
+      wire: el => {
+        const input = el.querySelector('#code-in'), out = el.querySelector('[data-result]');
+        const load = () => readCode(input.value, out);
+        el.querySelector('[data-load]').addEventListener('click', load);
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.stopPropagation(); load(); } });
+        input.addEventListener('paste', () => setTimeout(load, 0));
+        el.querySelector('[data-card]').addEventListener('click', () => shareMyCard());
+        el.querySelectorAll('[data-lap]').forEach(b => b.addEventListener('click', () => shareLapGhost(findTrack(b.dataset.lap))));
+        el.querySelectorAll('[data-trk]').forEach(b => b.addEventListener('click', () => {
+          const t = findTrack(b.dataset.trk);
+          showCode(`Track code · ${esc(t.name)}`, Share.encodeTrack(layoutOf(t)), 'Friends paste this into <b>Play a code</b> to race your track.');
+        }));
+        input.focus();
+      },
+    };
+  }
+
+  // ---------- Rivals ----------
+
+  // Rivals are your arcade friends (their best laps come from the online leaderboards) and
+  // anyone whose rival card you pasted (works with no internet). Pick one to go track by track.
+  let rivalPick = null, rivalFilter = 'all';
+  const rivalCache = new Map(); // key -> { t, times }
+
+  function rivalList() {
+    const cards = rivalCards();
+    const list = [];
+    const friends = Online.enabled && typeof Friends !== 'undefined' ? Friends.all() : [];
+    for (const f of friends) list.push({ key: f.id, name: Friends.short(f.id, f.name) || cards[f.id]?.name || 'Friend', online: true, card: cards[f.id] || null });
+    for (const [key, c] of Object.entries(cards)) if (!list.some(r => r.key === key)) list.push({ key, name: c.name, online: false, card: c });
+    return list;
+  }
+
+  // A rival's best lap per track: from their card, improved by the online boards for friends.
+  async function rivalTimes(r) {
+    const hit = rivalCache.get(r.key);
+    if (hit && Date.now() - hit.t < 180000) return hit.times;
+    const times = { ...(r.card?.times || {}) };
+    if (r.online) {
+      const queue = [...D.ALL_TRACKS];
+      const worker = async () => {
+        for (let t = queue.shift(); t; t = queue.shift()) {
+          const v = await Online.get(`scores/${lapBoard(t.id)}/${r.key}/score`).catch(() => null);
+          if (typeof v === 'number' && v > 0) {
+            const s = fromScore(v);
+            if (s > 0 && (!times[t.id] || s < times[t.id])) times[t.id] = s;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, worker));
+    }
+    rivalCache.set(r.key, { t: Date.now(), times });
+    return times;
+  }
+
+  const rivalSkin = r => D.SKINS[Share.hash(r.key) % D.SKINS.length];
+  const ago = t => {
+    const d = (Date.now() - t) / 86400000;
+    return d < 1 ? 'today' : d < 2 ? 'yesterday' : `${Math.floor(d)} days ago`;
+  };
+
+  function rivalsView() {
+    const list = rivalList();
+    if (!list.some(r => r.key === rivalPick)) rivalPick = list[0]?.key || null;
+    const items = list.map(r => `<button class="rival-row" type="button" data-rival="${esc(r.key)}" aria-pressed="${r.key === rivalPick}">
+        <i class="avatar" style="--c:${rivalSkin(r).paint}">${esc((r.name || '?')[0].toUpperCase())}</i>
+        <span><b>${esc(r.name)}</b><small>${r.online ? '★ Arcade friend' : `Rival card · ${ago(r.card.t)}`}</small></span>
+        <span class="tally" data-tally="${esc(r.key)}"></span>
+      </button>`).join('');
+    return {
+      html: `${head('Rivals', 'Who owns each track? Beat their lap, then send them your ghost.')}
+        <div class="rivals">
+          <div class="card rival-side">
+            ${list.length ? `<div class="rival-list">${items}</div>` : `<div class="rival-empty"><span>👥</span><p>No rivals yet. Paste a friend's rival card below${Online.enabled ? ', or their friend code from their profile' : ''}.</p></div>`}
+            <p class="section-title">Add a rival</p>
+            <div class="row"><input class="field" id="rival-in" placeholder="${Online.enabled ? 'Rival card or friend code' : 'Paste a rival card (PRR1…)'}" autocomplete="off" spellcheck="false" aria-label="Rival card or friend code"><button class="btn" type="button" data-add>Add</button></div>
+            <div data-add-out></div>
+            <p class="section-title">Your rival card</p>
+            <button class="btn secondary wide-btn" type="button" data-mycard>📤 Share my rival card</button>
+            <p class="muted-note">It carries your name and best lap on every track.</p>
+          </div>
+          <div class="card rival-board" data-board></div>
+        </div>`,
+      wire: el => {
+        const input = el.querySelector('#rival-in'), out = el.querySelector('[data-add-out]');
+        const add = () => {
+          const code = Share.clean(input.value);
+          if (!code) return;
+          if (Share.detect(code) === 'card' || (!Share.detect(code) && typeof Friends !== 'undefined' && Friends.ID_RE.test(code))) {
+            try {
+              if (Share.detect(code) === 'card') rivalPick = addRivalCard(code).key;
+              else if (Friends.add(code, '')) rivalPick = code;
+              else throw new Error('That friend code didn\'t work.');
+              S.sfx.select();
+              go('rivals');
+            } catch (e) { out.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+          } else if (Share.detect(code)) {
+            out.innerHTML = '<p class="error">That\'s a track or ghost code. Paste it into Play a code instead.</p>';
+          } else out.innerHTML = '<p class="error">That isn\'t a rival card or friend code.</p>';
+        };
+        el.querySelector('[data-add]').addEventListener('click', add);
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.stopPropagation(); add(); } });
+        el.querySelector('[data-mycard]').addEventListener('click', () => shareMyCard());
+        el.querySelectorAll('[data-rival]').forEach(b => b.addEventListener('click', () => {
+          rivalPick = b.dataset.rival;
+          S.sfx.tick();
+          el.querySelectorAll('[data-rival]').forEach(x => x.setAttribute('aria-pressed', x === b));
+          showRival(el, list.find(r => r.key === rivalPick));
+        }));
+        showRival(el, list.find(r => r.key === rivalPick));
+        // Fill each rival's head-to-head score in the list as their times arrive.
+        for (const r of list) rivalTimes(r).then(times => {
+          const slot = el.querySelector(`[data-tally="${CSS.escape(r.key)}"]`);
+          if (!slot) return;
+          const s = scoreVs(times);
+          slot.innerHTML = s.both ? `<b class="${s.me >= s.them ? 'up' : 'down'}">${s.me}–${s.them}</b>` : '';
+        }).catch(() => {});
+      },
+    };
+  }
+
+  function scoreVs(times) {
+    let me = 0, them = 0, both = 0;
+    for (const t of D.ALL_TRACKS) {
+      const a = Arcade.load(lapKey(t.id), null), b = times[t.id];
+      if (!a || !b) continue;
+      both++;
+      if (a < b) me++; else if (b < a) them++;
+    }
+    return { me, them, both };
+  }
+
+  function showRival(el, r) {
+    const board = el.querySelector('[data-board]');
+    if (!r) {
+      board.innerHTML = `<div class="rival-empty big"><span>🏁</span><h3>Race your friends without being online together</h3>
+        <p>1. Share your rival card and paste theirs.<br>2. See who's faster on every track.<br>3. Beat their lap, then send them your ghost code.</p></div>`;
+      return;
+    }
+    const me = Arcade.profile();
+    board.innerHTML = `<div class="vs-head">
+        <div class="vs-side"><canvas data-vs="me"></canvas><b>${esc(me.name)}</b><span class="vs-score" data-wins="me">–</span></div>
+        <div class="vs-mid">VS</div>
+        <div class="vs-side them"><canvas data-vs="them"></canvas><b>${esc(r.name)}</b><span class="vs-score" data-wins="them">–</span></div>
+      </div>
+      <div class="vs-bar"><i data-bar="me"></i><i data-bar="them"></i></div>
+      <div class="filters" style="margin:12px 0 8px">${[['all', 'All tracks'], ['both', 'Both raced'], ['lose', 'Where they lead'], ['win', 'Where you lead']].map(([id, l]) => `<button class="chip" type="button" data-rf="${id}" aria-pressed="${id === rivalFilter}">${l}</button>`).join('')}${r.online ? '' : '<button class="chip danger" type="button" data-forget>Remove rival</button>'}</div>
+      <div data-h2h><p class="board-note">${r.online ? 'Loading their lap times…' : ''}</p></div>`;
+    staticCar(board.querySelector('[data-vs="me"]'), mySkin());
+    staticCar(board.querySelector('[data-vs="them"]'), rivalSkin(r));
+    board.querySelector('[data-forget]')?.addEventListener('click', () => {
+      if (!confirm(`Remove ${r.name} from your rivals?`)) return;
+      const cards = rivalCards();
+      delete cards[r.key];
+      Arcade.save(RIVAL_CARDS, cards);
+      rivalPick = null;
+      go('rivals');
+    });
+    board.querySelectorAll('[data-rf]').forEach(b => b.addEventListener('click', () => {
+      rivalFilter = b.dataset.rf;
+      S.sfx.tick();
+      showRival(el, r);
+    }));
+    rivalTimes(r).then(times => {
+      if (rivalPick !== r.key || !board.isConnected) return;
+      const s = scoreVs(times);
+      board.querySelector('[data-wins="me"]').textContent = s.me;
+      board.querySelector('[data-wins="them"]').textContent = s.them;
+      const total = Math.max(1, s.me + s.them);
+      board.querySelector('[data-bar="me"]').style.flexGrow = s.me / total || 0.001;
+      board.querySelector('[data-bar="them"]').style.flexGrow = s.them / total || 0.001;
+      const coded = ghostBox();
+      const rows = D.ALL_TRACKS.map(t => {
+        const mine = Arcade.load(lapKey(t.id), null), theirs = times[t.id] || null;
+        const d = mine && theirs ? mine - theirs : null;
+        return { t, mine, theirs, d, ghost: coded.find(g => g.track === t.id && g.name === r.name) };
+      }).filter(x => rivalFilter === 'all' || (rivalFilter === 'both' && x.d !== null) || (rivalFilter === 'lose' && x.theirs && (!x.mine || x.d > 0)) || (rivalFilter === 'win' && x.mine && (!x.theirs || x.d < 0)));
+      board.querySelector('[data-h2h]').innerHTML = rows.length ? `<div class="h2h">
+        <div class="h2h-row head"><span></span><span>Track</span><span>You</span><span>${esc(r.name)}</span><span>Gap</span><span></span></div>
+        ${rows.map(x => `<div class="h2h-row ${x.d === null ? '' : x.d < 0 ? 'win' : x.d > 0 ? 'lose' : ''}">
+          <canvas data-thumb="${esc(x.t.id)}"></canvas><b>${esc(x.t.name)}</b>
+          <span class="t">${fmt(x.mine)}</span><span class="t">${fmt(x.theirs)}</span>
+          <span class="t gap-cell">${x.d === null ? '' : `${x.d < 0 ? '−' : '+'}${Math.abs(x.d).toFixed(2)}`}</span>
+          <button class="chip" type="button" data-chase="${esc(x.t.id)}">${x.ghost || (r.online && x.theirs) ? '👻 Race ghost' : x.theirs ? '⏱️ Beat it' : '⏱️ Set a time'}</button>
+        </div>`).join('')}</div>` : '<p class="board-note">Nothing here yet.</p>';
+      board.querySelectorAll('canvas[data-thumb]').forEach(c => drawThumb(c, findTrack(c.dataset.thumb)));
+      board.querySelectorAll('[data-chase]').forEach(b => b.addEventListener('click', () => {
+        const id = b.dataset.chase;
+        const g = coded.find(x => x.track === id && x.name === r.name);
+        ghostPick = g ? 'code:' + g.key : r.online && times[id] ? r.key : 'lap';
+        Arcade.save('racer:ghostPick', ghostPick);
+        quickPick.trackId = id;
+        startRace({ mode: 'trial', track: findTrack(id), laps: 3, level: menuLevel });
+      }));
+    }).catch(() => {
+      const slot = board.querySelector('[data-h2h]');
+      if (slot) slot.innerHTML = '<p class="board-note">Couldn\'t reach the leaderboards.</p>';
+    });
   }
 
   // ---------- Input ----------

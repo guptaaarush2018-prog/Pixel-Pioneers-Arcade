@@ -8,3 +8,6 @@ tools/sovereign/data/
 tools/sovereign/reports/
 tools/sovereign/clones/
 tools/sovereign/service-account.json
+tools/oddball-bank/cache/
+tools/llm/.key
+tools/llm/out/

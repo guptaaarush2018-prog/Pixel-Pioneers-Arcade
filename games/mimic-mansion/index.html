@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Mimic Mansion · Pixel Pioneers Arcade</title>
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/css/arcade.css">
+  <style>
+    .mm .stage { padding: 0; overflow: hidden; }
+    .mm #view { position: absolute; inset: 0; cursor: crosshair; }
+    .mm #view canvas { width: 100%; height: 100%; border: 0; border-radius: 0; display: block; }
+    .mm .overlay { background: rgba(12, 8, 28, .55); backdrop-filter: blur(3px); }
+    .mm .panel { max-width: min(700px, 100%); max-height: calc(100% - 16px); overflow: auto; }
+    .mm-hud { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: #fff; font-weight: 800; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+    .mm-hud[hidden] { display: none; }
+    .mm-box { padding: 8px 12px; border-radius: 14px; background: linear-gradient(180deg, rgba(40,24,70,.62), rgba(40,24,70,.4)); border: 1px solid rgba(255,255,255,.18); }
+    .mm-top { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); text-align: center; min-width: 170px; }
+    .mm-top small { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+    .mm-top b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .mm-left { position: absolute; left: 12px; top: 12px; display: grid; gap: 8px; max-width: 230px; }
+    .mm-role { font-size: 15px; }
+    .mm-role i { display: block; font-style: normal; font-size: 12px; font-weight: 600; opacity: .85; margin-top: 2px; }
+    .mm-bat { width: 180px; height: 12px; border-radius: 6px; background: rgba(0,0,0,.35); overflow: hidden; margin-top: 6px; }
+    .mm-bat div { height: 100%; width: 100%; background: linear-gradient(90deg, #ffe66b, #fff6c4); transition: width .15s; }
+    .mm-bat.low div { background: linear-gradient(90deg, #ff6b6b, #ffb0b0); }
+    .mm-right { position: absolute; right: 12px; top: 12px; min-width: 160px; font-size: 13px; }
+    .mm-right div { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
+    .mm-right div.out { opacity: .45; text-decoration: line-through; }
+    .mm-right div.me { color: #ffe66b; }
+    .mm-feed { position: absolute; right: 12px; bottom: 14px; display: grid; gap: 4px; justify-items: end; font-size: 13px; }
+    .mm-feed div { padding: 3px 9px; border-radius: 9px; background: rgba(30,16,50,.6); }
+    .mm-cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 0 6px rgba(0,0,0,.6); }
+    .mm-cross::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #fff; }
+    .mm-cross.hot { border-color: #ffe66b; transform: scale(1.2); }
+    .mm-prompt { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); font-size: 15px; padding: 7px 14px; border-radius: 999px; background: rgba(30,16,50,.6); white-space: nowrap; }
+    .mm-prompt:empty { display: none; }
+    .mm-prompt kbd { font: inherit; padding: 0 6px; border-radius: 5px; background: rgba(255,255,255,.2); }
+    .mm-banner { position: absolute; left: 0; right: 0; top: 28%; text-align: center; opacity: 0; transform: translateY(8px) scale(.94); transition: opacity .25s, transform .25s; }
+    .mm-banner.on { opacity: 1; transform: none; }
+    .mm-banner b { display: block; font-size: clamp(26px, 6vw, 54px); text-shadow: 0 3px 0 rgba(0,0,0,.2), 0 4px 24px rgba(0,0,0,.6); }
+    .mm-banner small { display: block; margin-top: 6px; font-size: clamp(12px, 2vw, 16px); letter-spacing: .14em; text-transform: uppercase; }
+    .mm-blind { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, #2a1a48, #0b0616); display: grid; place-items: center; text-align: center; z-index: 1; pointer-events: none; }
+    .mm-blind[hidden] { display: none; }
+    .mm-blind b { display: block; font-size: 72px; color: #ffe66b; text-shadow: 0 0 30px rgba(255,230,107,.4); }
+    .mm-blind p { max-width: 420px; margin: 10px auto 0; color: #d9cfff; font-weight: 600; }
+    .mm-flash { position: absolute; inset: 0; background: #fffbe8; opacity: 0; pointer-events: none; z-index: 1; }
+    .mm-title { margin: 0; font-size: 44px; letter-spacing: .04em; line-height: 1; background: linear-gradient(180deg, #fff 25%, #c9a8ff 70%, #8a5cff); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 0 rgba(0,0,0,.3)); }
+    .mm-sub { margin: 6px 0 12px; color: var(--muted); font-size: 13px; }
+    .mm-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px; }
+    .mm-roles button { text-align: left; padding: 12px; border-radius: 14px; border: 2px solid var(--line); background: rgba(255,255,255,.03); color: var(--text); font: inherit; cursor: pointer; }
+    .mm-roles button.on { border-color: var(--accent); background: rgba(255,255,255,.07); }
+    .mm-roles button > b { display: block; font-size: 17px; margin-bottom: 4px; }
+    .mm-roles span b { color: var(--text); }
+    .mm-roles span { font-size: 12px; color: var(--muted); line-height: 1.35; display: block; }
+    .mm-pick { display: flex; gap: 6px; margin: 4px 0 10px; }
+    .mm-pick .btn { flex: 1; padding: 6px 4px; font-size: 14px; flex-direction: column; line-height: 1.2; }
+    .mm-pick small { font-weight: 400; opacity: .8; font-size: 11px; }
+    .mm-label { text-align: left; font-size: 12px; color: var(--muted); margin: 0; }
+    .mm-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+    .mm-table td { padding: 3px 6px; text-align: left; }
+    .mm-table td:last-child { text-align: right; }
+    .mm-table tr.me td { color: var(--accent); font-weight: 700; }
+    .mm-tip { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+    .mm .touchpad button#t-act { background: var(--accent); color: var(--accent-ink); }
+  </style>
+</head>
+<body class="game mm" data-game="mimic-mansion">
+  <header class="topbar">
+    <a class="back" href="../../index.html">← All games</a>
+    <h1>Mimic Mansion</h1>
+    <div class="stats">
+      <span>Role<b id="s-role">-</b></span>
+      <span>Score<b id="s-score">0</b></span>
+      <span>Best<b id="best">0</b></span>
+    </div>
+    <button class="icon-btn" id="mute" type="button">Sound on</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div id="view"></div>
+    <div class="mm-flash" id="mm-flash"></div>
+    <div class="mm-hud" id="mm-hud" hidden>
+      <div class="mm-box mm-top"><small id="mm-phase">Hide!</small><b id="mm-clock">0:30</b></div>
+      <div class="mm-left">
+        <div class="mm-box mm-role" id="mm-role"></div>
+      </div>
+      <div class="mm-box mm-right" id="mm-roster"></div>
+      <div class="mm-cross" id="mm-cross"></div>
+      <div class="mm-prompt" id="mm-prompt"></div>
+      <div class="mm-feed" id="mm-feed"></div>
+    </div>
+    <div class="mm-blind" id="mm-blind" hidden><div><small style="letter-spacing:.2em;font-weight:800;color:#c9a8ff">EYES CLOSED · COUNTING</small><b id="mm-count">30</b><p id="mm-tip"></p></div></div>
+    <div class="mm-hud" style="z-index:2"><div class="mm-banner" id="mm-banner"><b></b><small></small></div></div>
+    <div class="overlay" id="overlay" hidden></div>
+  </main>
+
+  <p class="help">Click to look around · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Space</kbd> hop · Mimic: <kbd>E</kbd> or click to become the prop you're aiming at · <kbd>R</kbd> lock rotation · <kbd>F</kbd> taunt · Seeker: click to flash · <kbd>Shift</kbd> run · <kbd>Esc</kbd> pause</p>
+  <div class="touchpad">
+    <button id="t-left" type="button">◀</button>
+    <button id="t-fwd" type="button">▲</button>
+    <button id="t-right" type="button">▶</button>
+    <button id="t-act" type="button">Act</button>
+    <button id="t-lock" type="button">Lock</button>
+    <button id="t-taunt" type="button">Taunt</button>
+  </div>
+
+  <script src="../../assets/js/config.js"></script>
+  <script src="../../assets/js/catalog.js?v=20261205"></script>
+  <script src="../../assets/js/arcade.js"></script>
+  <script src="../../assets/js/filter.js"></script>
+  <script src="../../assets/js/friends.js"></script>
+  <script src="../../assets/js/online.js"></script>
+  <script src="../../assets/js/chat.js"></script>
+  <script src="../../assets/js/invites.js"></script>
+  <script src="../../assets/vendor/three.global.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

@@ -105,8 +105,9 @@
   }
   const BUILD_IN = 7 + NT;
 
-  function applyBuild(world, tank, { path, alloc }) {
+  function applyBuild(world, tank, { path, alloc, boost }) {
     tank.level = Core.LEVEL_CAP; tank.xp = 20000;
+    tank.boost = boost || null;
     for (const s of STATS) tank.stats[s.id] = 0;
     tank.points = BUILD_POINTS;
     Core.setTurret(world, tank, path[1]);
@@ -155,7 +156,10 @@
   const KITS = {
     assassin: { path: ['longshot', 'rail'], alloc: [
       ...Array(7).fill(SI('shotSpeed')), ...Array(7).fill(SI('shotPower')), ...Array(7).fill(SI('reload')),
-      ...Array(7).fill(SI('speed')), ...Array(5).fill(SI('armor'))] },
+      ...Array(7).fill(SI('speed')), ...Array(5).fill(SI('armor'))],
+      // The 2026-11-30 balance pass cut the Railgun and stopped piercing shots hitting one tank on
+      // several frames (his hits used to land ~2.5 times). This keeps his gun where v1 learned it.
+      boost: { dmg: 5, speed: 1.08, range: 1.13 } },
   };
 
   const api = { KITS, HEADS, REPEAT, AIM_OFFSETS, OBS_DIM, LAYOUT, observe, applyAction,

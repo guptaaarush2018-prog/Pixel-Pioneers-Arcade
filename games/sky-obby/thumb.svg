@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fc4ff"/><stop offset="1" stop-color="#e9f8ff"/></linearGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9af06c"/><stop offset="1" stop-color="#5cbf3f"/></linearGradient>
+    <linearGradient id="dirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c07a44"/><stop offset="1" stop-color="#7a4522"/></linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb8dc"/><stop offset="1" stop-color="#ff7ec0"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe066"/><stop offset="1" stop-color="#ffb300"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff6a8"/><stop offset="1" stop-color="#fff6a8" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#sky)"/>
+  <!-- distant clouds -->
+  <g fill="#fff" opacity=".8">
+    <ellipse cx="40" cy="170" rx="60" ry="18"/><ellipse cx="110" cy="182" rx="70" ry="20"/><ellipse cx="220" cy="178" rx="80" ry="22"/><ellipse cx="300" cy="168" rx="50" ry="18"/>
+    <ellipse cx="250" cy="40" rx="30" ry="9"/><ellipse cx="270" cy="34" rx="18" ry="8"/>
+  </g>
+  <!-- far island with goal flag -->
+  <g transform="translate(252 64)">
+    <path d="M-28 0 h56 l-8 6 l-10 22 l-12 6 l-10 -10 z" fill="url(#dirt)"/>
+    <rect x="-28" y="-6" width="56" height="8" rx="3" fill="url(#grass)"/>
+    <rect x="-1" y="-36" width="3" height="31" fill="#fff"/>
+    <path d="M2 -36 l20 6 l-20 6 z" fill="#ff4d6d"/>
+  </g>
+  <!-- spinning bar platform -->
+  <g transform="translate(176 92)">
+    <path d="M-22 0 h44 l-10 20 h-24 z" fill="#8b5cf6"/>
+    <rect x="-22" y="-6" width="44" height="8" rx="3" fill="url(#pink)"/>
+    <rect x="-34" y="-14" width="68" height="5" rx="2.5" fill="#ff7b2e" transform="rotate(-14)"/>
+    <circle cx="0" cy="-12" r="4" fill="#5a4a5e"/>
+  </g>
+  <!-- star -->
+  <circle cx="122" cy="62" r="18" fill="url(#glow)"/>
+  <path d="M122 50 l3.6 7.6 8.2 1 -6 5.8 1.5 8.2 -7.3 -4 -7.3 4 1.5 -8.2 -6 -5.8 8.2 -1 z" fill="#ffd23d" stroke="#e09a00" stroke-width="1.2"/>
+  <!-- bounce pad island -->
+  <g transform="translate(104 122)">
+    <path d="M-30 0 h60 l-10 10 l-14 24 l-14 4 l-12 -14 z" fill="url(#dirt)"/>
+    <rect x="-30" y="-7" width="60" height="9" rx="3" fill="url(#grass)"/>
+    <ellipse cx="10" cy="-8" rx="11" ry="4" fill="#ff4fa3"/><ellipse cx="10" cy="-10" rx="8" ry="2.5" fill="#ffc2e0"/>
+  </g>
+  <!-- hero mid-jump -->
+  <g transform="translate(66 74) rotate(-12)">
+    <ellipse cx="0" cy="30" rx="10" ry="3" fill="#000" opacity=".12"/>
+    <rect x="-11" y="-16" width="22" height="30" rx="11" fill="url(#body)" stroke="#d88400" stroke-width="1.2"/>
+    <rect x="-8" y="-10" width="16" height="7" rx="3.5" fill="#1a1d2e"/>
+    <circle cx="-3.5" cy="-6.5" r="1.4" fill="#fff"/><circle cx="3.5" cy="-6.5" r="1.4" fill="#fff"/>
+    <ellipse cx="0" cy="5" rx="6" ry="5" fill="#ff7a1a"/>
+    <rect x="-1" y="-24" width="2" height="8" fill="#ff7a1a"/><circle cx="0" cy="-25" r="2.6" fill="#ff4d6d"/>
+  </g>
+  <!-- motion puffs -->
+  <g fill="#fff" opacity=".9"><circle cx="52" cy="106" r="5"/><circle cx="44" cy="114" r="3.5"/><circle cx="38" cy="120" r="2.2"/></g>
+  <!-- title -->
+  <text x="16" y="34" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="24" fill="#fff" stroke="#2a5fb8" stroke-width="5" paint-order="stroke" font-style="italic">SKYHOP</text>
+  <text x="18" y="52" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="13" fill="#ffd23d" stroke="#2a5fb8" stroke-width="4" paint-order="stroke" letter-spacing="2">TRIALS</text>
+</svg>

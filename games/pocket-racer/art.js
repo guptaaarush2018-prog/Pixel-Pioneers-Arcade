@@ -423,13 +423,18 @@ const RacerArt = (() => {
       }
     }
 
+    // Road pieces and hand-placed scenery from the track builder (see share.js for the format).
+    const items = track.items || [];
+    const pieces = roadPieces(items, path);
+    const placed = items.filter(it => it.x !== undefined).map((it, i) => ({ x: it.x, y: it.y, kind: it.k, s: 1, r: (i * 1.7) % TAU, hue: (i * 0.37) % 1, placed: true }));
+
     // Scenery, scattered where there's grass to spare.
-    const props = [];
+    const props = [...placed];
     for (let tries = 0; tries < 900 && props.length < 70; tries++) {
       const x = 10 + rnd() * (W - 20), y = 10 + rnd() * (H - 20);
       if (nearRoad(x, y, TRACK_W / 2 + 30)) continue;
       if (stand.ok && Math.hypot(x - stand.x, y - stand.y) < 70) continue;
-      if (props.some(p => Math.hypot(p.x - x, p.y - y) < 22)) continue;
+      if (props.some(p => Math.hypot(p.x - x, p.y - y) < (p.placed ? 30 : 22))) continue;
       const kind = theme.scenery[Math.floor(rnd() * theme.scenery.length)];
       props.push({ x, y, kind, s: 0.75 + rnd() * 0.6, r: rnd() * TAU, hue: rnd() });
     }
@@ -446,12 +451,85 @@ const RacerArt = (() => {
     }
 
     return {
-      theme, road, runs, stand, tyres, props, lamps,
+      theme, road, runs, stand, tyres, props, lamps, pieces,
       grass: grassPattern(ctx, theme),
       asphalt: asphaltPattern(ctx, theme.night),
       kerbs: runs.map(r => ({ inner: offsetLine(path, -r.outside * (TRACK_W / 2 + 2), r.from, r.to), outer: offsetLine(path, r.outside * (TRACK_W / 2 + 2), r.from, r.to), trap: offsetLine(path, r.outside * (TRACK_W / 2 + 14), r.from, r.to) })),
       path, W, H,
     };
+  }
+
+  // Road pieces placed along the path: { k, i (path index), x, y, a, o (px sideways) }.
+  function roadPieces(items, path) {
+    const n = path.length;
+    return items.filter(it => it.u !== undefined).map(it => {
+      const i = ((Math.round(it.u * n) % n) + n) % n, p = path[i];
+      const o = (it.o || 0) * (TRACK_W / 2);
+      return { k: it.k, i, o, a: p.a, x: p.x + Math.cos(p.a + Math.PI / 2) * o, y: p.y + Math.sin(p.a + Math.PI / 2) * o };
+    }).sort((a, b) => a.i - b.i);
+  }
+
+  // Painted onto the road: boost pads (glowing chevrons), jump ramps and checkpoint gates.
+  function drawPiece(c, pc, night) {
+    c.save();
+    c.translate(pc.x, pc.y);
+    c.rotate(pc.a);
+    if (pc.k === 'boost') {
+      c.fillStyle = 'rgba(0,0,0,0.25)';
+      c.beginPath(); c.roundRect(-17, -13, 36, 28, 6); c.fill();
+      const g = c.createLinearGradient(-18, 0, 18, 0);
+      g.addColorStop(0, '#ff8a1f');
+      g.addColorStop(1, '#ffd25e');
+      c.fillStyle = g;
+      c.beginPath(); c.roundRect(-18, -14, 36, 28, 6); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.9)';
+      for (const dx of [-9, 1, 11]) {
+        c.beginPath();
+        c.moveTo(dx - 5, -8); c.lineTo(dx + 2, 0); c.lineTo(dx - 5, 8); c.lineTo(dx - 9, 8); c.lineTo(dx - 2, 0); c.lineTo(dx - 9, -8);
+        c.closePath(); c.fill();
+      }
+      c.strokeStyle = 'rgba(120,50,0,0.6)';
+      c.lineWidth = 1.2;
+      c.beginPath(); c.roundRect(-18, -14, 36, 28, 6); c.stroke();
+    } else if (pc.k === 'ramp') {
+      const hw = TRACK_W / 2 - 4;
+      c.fillStyle = 'rgba(0,0,0,0.35)';
+      c.fillRect(2, -hw + 3, 26, hw * 2);
+      const g = c.createLinearGradient(-14, 0, 22, 0);
+      g.addColorStop(0, '#5b6070');
+      g.addColorStop(1, '#c9ced8');
+      c.fillStyle = g;
+      c.fillRect(-14, -hw, 36, hw * 2);
+      // Hazard stripes on the lip.
+      c.save();
+      c.beginPath(); c.rect(16, -hw, 6, hw * 2); c.clip();
+      for (let y = -hw - 6; y < hw; y += 8) {
+        c.fillStyle = '#ffc53d'; c.fillRect(16, y, 6, 4);
+        c.fillStyle = '#1b1d22'; c.fillRect(16, y + 4, 6, 4);
+      }
+      c.restore();
+      c.strokeStyle = 'rgba(255,255,255,0.5)';
+      c.lineWidth = 1;
+      for (let x = -10; x < 16; x += 6) { c.beginPath(); c.moveTo(x, -hw + 2); c.lineTo(x, hw - 2); c.stroke(); }
+    } else if (pc.k === 'cp') {
+      const hw = TRACK_W / 2;
+      c.fillStyle = night ? 'rgba(94,240,255,0.55)' : 'rgba(79,140,255,0.55)';
+      c.fillRect(-2, -hw, 4, hw * 2);
+      c.setLineDash([5, 4]);
+      c.strokeStyle = 'rgba(255,255,255,0.85)';
+      c.lineWidth = 1.6;
+      c.beginPath(); c.moveTo(0, -hw); c.lineTo(0, hw); c.stroke();
+      c.setLineDash([]);
+      for (const s of [-1, 1]) {
+        c.fillStyle = 'rgba(0,0,0,0.3)';
+        c.beginPath(); c.arc(2, s * (hw + 6) + 2, 4.5, 0, TAU); c.fill();
+        c.fillStyle = '#4f8cff';
+        c.beginPath(); c.arc(0, s * (hw + 6), 4.5, 0, TAU); c.fill();
+        c.fillStyle = '#fff';
+        c.beginPath(); c.arc(-1, s * (hw + 6) - 1, 1.6, 0, TAU); c.fill();
+      }
+    }
+    c.restore();
   }
 
   function drawProp(c, p, theme) {
@@ -559,6 +637,31 @@ const RacerArt = (() => {
         }
         break;
       }
+      case 'cone':
+        shadow(4, 3, 2, 2);
+        c.fillStyle = '#ff6a1f';
+        c.beginPath(); c.moveTo(-4, 4); c.lineTo(0, -5); c.lineTo(4, 4); c.closePath(); c.fill();
+        c.fillStyle = '#fff';
+        c.fillRect(-2.4, -0.5, 4.8, 1.6);
+        c.fillStyle = '#d4520f';
+        c.fillRect(-5, 3.5, 10, 2);
+        break;
+      case 'tyrestack':
+        shadow(9, 7, 3, 3);
+        for (const [x, y] of [[-4, -3], [4, -3], [0, 4]]) {
+          c.fillStyle = '#16181c'; c.beginPath(); c.arc(x, y, 4.6, 0, TAU); c.fill();
+          c.fillStyle = '#3a3e46'; c.beginPath(); c.arc(x, y, 1.8, 0, TAU); c.fill();
+        }
+        break;
+      case 'flag':
+        shadow(5, 3, 3, 4);
+        c.fillStyle = '#9aa3b5';
+        c.fillRect(-0.8, -10, 1.6, 12);
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+          c.fillStyle = (i + j) % 2 ? '#111' : '#fff';
+          c.fillRect(0.8 + i * 3, -10 + j * 3, 3, 3);
+        }
+        break;
       case 'lamp':
         c.fillStyle = '#ffe9a8';
         c.beginPath(); c.arc(0, 0, 2.2, 0, TAU); c.fill();
@@ -611,6 +714,7 @@ const RacerArt = (() => {
     c.stroke(sc.road);
     c.setLineDash([]);
     c.lineCap = 'round';
+    for (const pc of sc.pieces || []) drawPiece(c, pc, theme.night);
 
     // Start grid boxes and the chequered line.
     const s = path[0];
@@ -759,5 +863,5 @@ const RacerArt = (() => {
     return s;
   }
 
-  return { TRACK_W, MODELS, carSprite, drawCar, buildScene, drawScene, drawCrowd, drawNight, trackThumb, seeded, shade };
+  return { TRACK_W, MODELS, carSprite, drawCar, roadPieces, drawPiece, drawProp, buildScene, drawScene, drawCrowd, drawNight, trackThumb, seeded, shade };
 })();

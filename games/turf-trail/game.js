@@ -379,13 +379,26 @@
     $('best').textContent = Arcade.getBest(ID).toLocaleString();
   }
 
+  // The arena (.io mode, arena.js): a huge map, respawns, and a public lobby with bots.
+  function arenaHtml() {
+    const pub = typeof PublicLobby !== 'undefined' && PublicLobby.enabled;
+    return `<p class="muted-note" style="margin:12px 0 6px">Arena: a map 18 times bigger, up to 12 painters, and you respawn when you're knocked out.</p>
+      <div class="menu">${pub ? '<button class="btn" type="button" data-arena="online">Public arena</button>' : ''}<button class="btn secondary" type="button" data-arena="bots">Arena vs bots</button></div>`;
+  }
+  overlayEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-arena]');
+    if (!b || typeof TurfArena === 'undefined' || TurfArena.active || (typeof Versus !== 'undefined' && Versus.active())) return;
+    state = 'arena';
+    TurfArena.open({ ui, how: b.dataset.arena, onExit: () => { state = 'menu'; updateHud(); Versus.showIntro(); } });
+  });
+
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state === 'play' && (overlayEl.hidden || (typeof Versus !== 'undefined' && Versus.active()))) update(dt);
     else { fx.update(dt); floats.update(dt); shake.update(dt); }
-    draw();
+    if (state !== 'arena') draw();
     requestAnimationFrame(frame);
   }
 
@@ -395,7 +408,7 @@
     intro: {
       title: '🟦 Turf Trail',
       html: `<p>Claim the map. Leave your land to draw a trail, then get home: everything your loop surrounds becomes yours, even other players' land.</p>
-        <ul style="text-align:left;font-size:14px"><li>Cross anyone's trail to knock them out.</li><li>If someone crosses <b>your</b> trail while you're out (or you cross it yourself), you're done.</li><li>Arrow keys or WASD to turn. Score: the most land you held ×100, plus 250 per knockout.</li></ul>`,
+        <ul style="text-align:left;font-size:14px"><li>Cross anyone's trail to knock them out.</li><li>If someone crosses <b>your</b> trail while you're out (or you cross it yourself), you're done.</li><li>Arrow keys or WASD to turn. Score: the most land you held ×100, plus 250 per knockout.</li></ul>${arenaHtml()}`,
       button: 'Play',
       onAction: start,
     },

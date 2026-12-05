@@ -44,3 +44,20 @@ node tools/sovereign/clone.js --game=tankfield
 ```
 
 Promotion is manual: `promote.js` writes the weights and prints the `git` commands; nothing pushes by itself.
+
+## Pocket Racer
+
+Pocket Racer's Sovereign is a neural driver. The handling lives in `games/pocket-racer/core.js`
+(shared with the game, and pinned by `test/racer-core.test.js` so old ghosts and records stay
+fair); what the net sees and does is `games/pocket-racer/sovereign-io.js`.
+
+```sh
+node tools/sovereign/pocket-racer/train.js --run=<name> [--iters=N] [--hours=H] [--workers=K] [--steps=S] [--fresh]
+node tools/sovereign/pocket-racer/eval.js --cand=tools/sovereign/runs/racer-<name>/latest.json
+```
+
+Races: three laps, 70% on game tracks (reversed ones included) and 30% on random layouts that
+pass the track builder's rules; half of them against three rule rivals at Expert to Master pace
+(so it learns slipstream boosting). Reward is progress, with a finishing bonus, an extra one for
+winning, and penalties for running off the road or getting stuck. `eval.js` drives greedily on
+every track and compares with a clean rule run at Master pace. Not in the game yet.

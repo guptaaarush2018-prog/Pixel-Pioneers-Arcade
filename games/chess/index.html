@@ -13,8 +13,8 @@
     <h1>Chess</h1>
     <div class="stats">
       <span>Mode<b id="mode">Classic</b></span>
-      <span>Material<b id="material">0</b></span>
-      <span>Turn<b id="turn">-</b></span>
+      <span><i id="lbl-material" style="font-style:normal">Material</i><b id="material">0</b></span>
+      <span><i id="lbl-turn" style="font-style:normal">Turn</i><b id="turn">-</b></span>
     </div>
     <button class="icon-btn" id="mute" type="button">Sound on</button>
   </header>
@@ -27,13 +27,17 @@
   <div class="toolbar">
     <button class="btn secondary" type="button" id="undo" disabled>Undo</button>
     <button class="btn secondary" type="button" id="resign" disabled>Resign</button>
+    <button class="btn secondary" type="button" id="hint" hidden>Hint (H)</button>
+    <button class="btn" type="button" id="next" hidden>Next puzzle</button>
+    <button class="btn secondary" type="button" id="pzmenu" hidden>Puzzle menu</button>
   </div>
   <div class="move-list" id="moves"></div>
-  <p class="help">Click a piece, then a highlighted square · a pawn reaching the far side lets you pick its promotion</p>
+  <p class="help" id="help">Click a piece, then a highlighted square · a pawn reaching the far side lets you pick its promotion</p>
 
   <script src="../../assets/js/config.js"></script>
   <script src="../../assets/js/catalog.js?v=20261123"></script>
   <script src="../../assets/js/arcade.js"></script>
+  <script src="../../assets/js/gfx.js"></script>
   <script src="../../assets/js/filter.js"></script>
   <script src="../../assets/js/friends.js"></script>
   <script src="../../assets/js/online.js"></script>
@@ -41,6 +45,7 @@
   <script src="../../assets/js/invites.js"></script>
   <script src="../../assets/js/relay.js"></script>
   <script src="../../assets/js/match.js"></script>
+  <script src="puzzles.js?v=2"></script>
   <script src="game.js"></script>
 </body>
 </html>

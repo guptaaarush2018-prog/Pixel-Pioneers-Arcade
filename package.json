@@ -1,7 +1,8 @@
 {
   "scripts": {
     "test:sovereign": "node --test 'tools/sovereign/test/*.test.js'",
-    "playtest:getaway": "node tools/getaway-playtest/run.js"
+    "playtest:getaway": "node tools/getaway-playtest/run.js",
+    "check:getaway": "node tools/getaway-playtest/g1-check.js && node tools/getaway-playtest/act2-check.js && node tools/getaway-playtest/shared-check.js"
   },
   "dependencies": {
     "firebase": "^13.2.0"

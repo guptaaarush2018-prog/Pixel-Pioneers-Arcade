@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Skyhop Trials · Pixel Pioneers Arcade</title>
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/css/arcade.css">
+  <style>
+    .so .stage { padding: 0; overflow: hidden; }
+    .so #view { position: absolute; inset: 0; cursor: grab; }
+    .so #view.locked { cursor: none; }
+    .so #view canvas { width: 100%; height: 100%; border: 0; border-radius: 0; display: block; }
+    .so .overlay { background: rgba(10, 16, 40, .5); backdrop-filter: blur(3px); }
+    .so .panel { max-width: min(780px, 100%); }
+    .so-hud { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: #fff; font-weight: 800; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
+    .so-hud[hidden] { display: none; }
+    .so-time { position: absolute; left: 14px; top: 12px; padding: 8px 14px 9px; border-radius: 14px; background: linear-gradient(180deg, rgba(20,28,70,.55), rgba(20,28,70,.35)); border: 1px solid rgba(255,255,255,.18); }
+    .so-time small { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .85; font-weight: 700; }
+    .so-time b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; letter-spacing: .02em; line-height: 1.1; }
+    .so-time i { display: block; font-style: normal; font-size: 12px; font-weight: 700; opacity: .9; font-variant-numeric: tabular-nums; }
+    .so-time i.ahead { color: #8dffb0; } .so-time i.behind { color: #ffb3b3; }
+    .so-right { position: absolute; right: 14px; top: 12px; display: flex; gap: 8px; align-items: center; }
+    .so-pill { padding: 7px 12px; border-radius: 999px; background: rgba(20,28,70,.45); border: 1px solid rgba(255,255,255,.18); font-size: 15px; }
+    .so-stars span { font-size: 22px; color: rgba(255,255,255,.28); margin-left: 2px; }
+    .so-stars span.had { color: rgba(255,226,120,.55); }
+    .so-stars span.on { color: #ffd23d; text-shadow: 0 0 10px rgba(255,200,40,.8), 0 2px 4px rgba(0,0,0,.4); }
+    .so-banner { position: absolute; left: 0; right: 0; top: 24%; text-align: center; opacity: 0; transform: translateY(8px) scale(.96); transition: opacity .3s, transform .3s; }
+    .so-banner.on { opacity: 1; transform: none; }
+    .so-banner b { display: block; font-size: clamp(26px, 6vw, 54px); letter-spacing: .03em; text-shadow: 0 3px 0 rgba(0,0,0,.18), 0 4px 22px rgba(0,0,0,.45); }
+    .so-banner small { display: block; margin-top: 6px; font-size: clamp(12px, 2vw, 16px); letter-spacing: .14em; text-transform: uppercase; opacity: .9; }
+    .so-hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); font-size: 13px; font-weight: 700; padding: 6px 12px; border-radius: 999px; background: rgba(20,28,70,.4); opacity: .85; white-space: nowrap; }
+    .so-hint[hidden] { display: none; }
+    .so-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 1; }
+    .so-title { margin: 0; font-size: 42px; letter-spacing: .05em; line-height: 1; background: linear-gradient(180deg, #fff 30%, #ffe27a); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 0 rgba(0,0,0,.25)); }
+    .so-sub { margin: 6px 0 16px; color: var(--muted); font-size: 13px; }
+    .so-menu { display: grid; gap: 10px; margin: 14px auto 6px; max-width: 320px; }
+    .so-menu .btn { width: 100%; justify-content: center; }
+    .so-world { text-align: left; margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); }
+    .so-world.locked { opacity: .5; }
+    .so-world h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; gap: 10px; }
+    .so-world h3 small { color: var(--muted); font-weight: 500; }
+    .so-world p { margin: 4px 0 10px; font-size: 12px; color: var(--muted); }
+    .so-stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .so-st { padding: 8px 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2, #1c2029); color: var(--text); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; line-height: 1.3; }
+    .so-st em { display: block; font-style: normal; font-weight: 500; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .so-st small { display: block; font-size: 11px; color: #ffc53d; letter-spacing: 1px; min-height: 14px; }
+    .so-st:hover:not(:disabled) { border-color: var(--accent); }
+    .so-st:disabled { opacity: .4; cursor: not-allowed; }
+    .so-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
+    .so-skin { padding: 12px 8px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); text-align: center; }
+    .so-skin.on { border-color: var(--accent); }
+    .so-skin svg { width: 54px; height: 54px; display: block; margin: 0 auto 6px; }
+    .so-skin b { display: block; font-size: 14px; margin-bottom: 6px; }
+    .so-skin .btn { padding: 5px 10px; font-size: 12px; }
+    .so-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+    .so-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .so-top .btn { padding: 6px 12px; font-size: 13px; }
+    .so-top span { color: var(--muted); font-size: 13px; }
+    .so-big-stars { font-size: 34px; letter-spacing: 6px; color: #ffc53d; margin: 2px 0 6px; }
+    .so-big-stars .off { color: #3a3f4c; }
+    .so-table { margin: 6px auto; border-collapse: collapse; font-size: 14px; }
+    .so-table td { padding: 2px 10px; text-align: left; }
+    .so-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .so .touchpad button#t-jump { flex: 1.4; background: var(--accent); color: var(--accent-ink); }
+  </style>
+</head>
+<body class="game so" data-game="sky-obby">
+  <header class="topbar">
+    <a class="back" href="../../index.html">← All games</a>
+    <h1>Skyhop Trials</h1>
+    <div class="stats">
+      <span>Stage<b id="s-stage">–</b></span>
+      <span>Stars<b id="s-stars">0</b></span>
+      <span>Falls<b id="s-deaths">0</b></span>
+    </div>
+    <button class="icon-btn" id="mute" type="button">Sound on</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div id="view"></div>
+    <div class="so-flash" id="so-flash"></div>
+    <div class="so-hud" id="so-hud" hidden>
+      <div class="so-time"><small id="so-sname">Stage</small><b id="so-timer">0:00.00</b><i id="so-split"></i></div>
+      <div class="so-right">
+        <div class="so-pill so-stars" id="so-stars"><span>★</span><span>★</span><span>★</span></div>
+        <div class="so-pill" id="so-deaths">💥 0</div>
+      </div>
+      <div class="so-hint" id="so-hint" hidden></div>
+    </div>
+    <div class="so-hud" style="z-index:2"><div class="so-banner" id="so-banner"><b></b><small></small></div></div>
+    <div class="overlay" id="overlay" hidden></div>
+  </main>
+
+  <p class="help"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> run · <kbd>Space</kbd> jump (again in the air to double jump) · mouse or <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> turn the camera (click to lock the mouse) · <kbd>R</kbd> restart stage · <kbd>G</kbd> ghost on/off · <kbd>P</kbd> pause</p>
+  <div class="touchpad">
+    <button id="t-jump" type="button">Jump</button>
+  </div>
+
+  <script src="../../assets/js/config.js"></script>
+  <script src="../../assets/js/catalog.js?v=20261122"></script>
+  <script src="../../assets/js/arcade.js"></script>
+  <script src="../../assets/js/filter.js"></script>
+  <script src="../../assets/js/friends.js"></script>
+  <script src="../../assets/js/online.js"></script>
+  <script src="../../assets/js/chat.js"></script>
+  <script src="../../assets/js/invites.js"></script>
+  <script src="../../assets/vendor/three.global.js"></script>
+  <script src="data.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

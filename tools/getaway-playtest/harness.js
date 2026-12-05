@@ -37,7 +37,8 @@ function fakeEl(tag) {
   return el;
 }
 
-function load({ save = null, seed = 1 } = {}) {
+function load({ save = null, seed = 1, live = null, gl = false } = {}) {
+  let raf = null;
   const els = {};
   let simNow = Date.UTC(2026, 10, 29, 12);
   const store = {};
@@ -60,7 +61,7 @@ function load({ save = null, seed = 1 } = {}) {
     location: { hash: '#dev', search: '', href: 'file:///getaway#dev', pathname: '/games/getaway-city/' },
     navigator: { userAgent: 'node' },
     performance: { now: () => simNow },
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: fn => { raf = fn; return 0; },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     ResizeObserver: class { observe() {} },
@@ -97,14 +98,22 @@ function load({ save = null, seed = 1 } = {}) {
     randInt: (a, b) => a + Math.floor(random() * (b - a + 1)),
     pick: arr => arr[Math.floor(random() * arr.length)],
   };
-  ctx.Live = { create: () => ({ on: false, them: '', enabled: () => false, leave() {}, connect() {}, send() {}, event() {}, state() {} }), invite: () => null };
+  // `live` swaps in a fake friend connection (see linkPair in shared-check.js).
+  ctx.Live = live || { create: () => ({ on: false, them: '', enabled: () => false, leave() {}, connect() {}, send() {}, event() {}, state() {} }), invite: () => null };
   ctx.PublicLobby = { join: async () => { throw new Error('offline'); } };
   ctx.Relay = { CONNECTING: '', ticker() {}, result() {} };
   ctx.Online = { escape: s => String(s) };
   // Run gfx.js and game.js as one plain function, with the page's globals passed in as arguments.
   // (A vm sandbox would do, but every global lookup in one is slow: the sim ran 4x slower.)
   const names = Object.keys(ctx);
-  const src = ['assets/js/gfx.js', 'games/getaway-city/game.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n;\n');
+  // gl: also load gl3d.js (on the fake context) so the 3D drawing code can be run for crashes.
+  // Its real matrix maths runs; the WebGL side is a stand-in that accepts every call.
+  const files = ['assets/js/gfx.js', ...(gl ? ['assets/js/gl3d.js'] : []), 'games/getaway-city/game.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
+  if (gl) {
+    ctx.__fakeG3 = () => { const hud = fakeCtx(), any = () => new Proxy(function () {}, { get: (t, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function* () {} : any()), apply: () => any() }); return new Proxy({}, { get: (t, k) => (k === 'hud' ? hud : k === 'then' ? undefined : any()) }); };
+    files.splice(2, 0, 'GL3D.setup = () => window.__fakeG3();');
+  }
+  const src = files.join('\n;\n');
   new Function(...names, src + '\n//# sourceURL=getaway-bundle.js')(...names.map(k => ctx[k]));
   const gc = ctx.__gc;
   if (!gc) throw new Error('game did not expose __gc (is the #dev handle still there?)');
@@ -122,6 +131,8 @@ function load({ save = null, seed = 1 } = {}) {
     press() { const p = this.panel; if (p) p.onAction(); },   // the panel's main button
     close() { overlayHidden = true; },
     // Like the real page, the city doesn't move while a panel is open.
+    // Run one real animation frame: the update and all the drawing, onto the fake canvas.
+    frame() { if (raf) raf(simNow); },
     step(dt) { if (!overlayHidden) return false; simNow += dt * 1000; gc.step(dt); return true; },
     get now() { return simNow; },
     key(type, code) { for (const fn of listeners[type] || []) fn({ code, target: { tagName: 'CANVAS' }, preventDefault() {} }); },

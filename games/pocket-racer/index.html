@@ -20,6 +20,7 @@
       <button type="button" data-go="quick">Race</button>
       <button type="button" data-go="garage">Garage</button>
       <button type="button" data-go="records">Records</button>
+      <button type="button" data-go="rivals">Rivals</button>
       <button type="button" data-go="builder">Builder</button>
     </nav>
     <span class="wallet" id="wallet" title="Coins and stars"><span class="coin">●</span><b id="coins">0</b><span class="star">★</span><b id="stars">0</b></span>
@@ -64,14 +65,28 @@
     <div class="overlay" id="overlay" hidden></div>
   </main>
 
-  <div class="toolbar" id="editor" hidden>
-    <button class="btn secondary" id="ed-undo" type="button">Undo</button>
-    <button class="btn secondary" id="ed-delete" type="button">Delete corner</button>
-    <button class="btn secondary" id="ed-reverse" type="button">Reverse</button>
-    <button class="btn secondary" id="ed-theme" type="button">Theme</button>
-    <button class="btn secondary" id="ed-clear" type="button">Clear</button>
-    <button class="btn" id="ed-save" type="button">Save</button>
-    <button class="btn secondary" id="ed-exit" type="button">Exit</button>
+  <div class="toolbar ed-bar" id="editor" hidden>
+    <div class="ed-tools" role="toolbar" aria-label="Builder tools">
+      <button class="ed-tool" type="button" data-tool="road" title="Road: click to add corners, drag to move them (1)"><i>🛣️</i><span>Road</span></button>
+      <button class="ed-tool" type="button" data-tool="boost" title="Boost pad: a free burst of speed (2)"><i>⚡</i><span>Boost</span></button>
+      <button class="ed-tool" type="button" data-tool="ramp" title="Ramp: cars jump over it (3)"><i>🛫</i><span>Ramp</span></button>
+      <button class="ed-tool" type="button" data-tool="cp" title="Checkpoint: split times against your ghost (4)"><i>🚩</i><span>Checkpoint</span></button>
+      <button class="ed-tool" type="button" data-tool="prop" title="Scenery: click again to switch what you place (5)"><i>🌲</i><span id="ed-prop">Scenery</span></button>
+      <button class="ed-tool" type="button" data-tool="erase" title="Eraser: click anything to remove it (6). Right-click also erases."><i>🧽</i><span>Erase</span></button>
+    </div>
+    <div class="ed-actions">
+      <button class="btn secondary" id="ed-undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="btn secondary" id="ed-delete" type="button" title="Delete the selected corner (Delete)">Delete corner</button>
+      <button class="btn secondary" id="ed-reverse" type="button">Reverse</button>
+      <button class="btn secondary" id="ed-snap" type="button" title="Snap corners to the grid (G)">Grid: On</button>
+      <button class="btn secondary" id="ed-theme" type="button">Theme</button>
+      <button class="btn secondary" id="ed-random" type="button" title="Make a random track">🎲 Surprise</button>
+      <button class="btn secondary" id="ed-clear" type="button">Clear</button>
+      <button class="btn secondary" id="ed-test" type="button" title="Drive it now (T)">▶ Test drive</button>
+      <button class="btn secondary" id="ed-share" type="button">Share code</button>
+      <button class="btn" id="ed-save" type="button">Save</button>
+      <button class="btn secondary" id="ed-exit" type="button">Exit</button>
+    </div>
   </div>
   <p class="help kbd-only" id="help" hidden><kbd>↑</kbd> gas · <kbd>↓</kbd> brake · <kbd>←</kbd><kbd>→</kbd> steer · <kbd>Shift</kbd> boost · <kbd>P</kbd> pause · <kbd>R</kbd> restart · <kbd>C</kbd> camera</p>
 
@@ -87,6 +102,8 @@
   <script src="data.js"></script>
   <script src="sound.js"></script>
   <script src="art.js"></script>
+  <script src="core.js"></script>
+  <script src="share.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

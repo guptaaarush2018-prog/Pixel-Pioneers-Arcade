@@ -134,3 +134,4 @@ const RacerData = (() => {
 
   return { THEMES, themeOf, TRACKS, ALL_TRACKS, trackById, reversed, LEVELS, CUPS, EVENTS, PLACE_COINS, SKINS, RIVALS };
 })();
+if (typeof module !== 'undefined' && module.exports) module.exports = RacerData;

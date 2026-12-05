@@ -36,22 +36,60 @@
     : k.length > 4 && /(ss|x|z|ch|sh)es$/.test(k) ? k.slice(0, -2)
     : k.length > 3 && k.endsWith('s') && !k.endsWith('ss') && !k.endsWith('us') ? k.slice(0, -1) : k);
 
-  const PROMPTS = (window.ODDBALL_PROMPTS || []).map(p => {
-    const keys = new Map();
-    const answers = [];
-    p.a.split('|').forEach((group, g) => {
-      for (const raw of group.split(',')) {
-        const names = raw.split('/').map(x => x.trim()).filter(Boolean);
-        if (!names.length) continue;
-        const canon = norm(names[0]).slice(0, 32);
-        if (answers.some(a => a.key === canon)) continue;
-        const ans = { key: canon, show: names[0], group: Math.min(g, PRIOR.length - 1) };
-        answers.push(ans);
-        for (const n of names) if (!keys.has(stem(norm(n)))) keys.set(stem(norm(n)), ans);
-      }
-    });
-    return { id: p.id, q: p.q, keys, answers };
+  // Adds answers to a prompt. rows: [[group, shown name, other spellings...]].
+  function addAnswers(p, rows) {
+    for (const [g, ...names] of rows) {
+      const canon = norm(names[0]).slice(0, 32);
+      if (!canon || p.byKey.has(canon)) continue;
+      const ans = { key: canon, show: names[0], group: Math.min(g, PRIOR.length - 1) };
+      p.answers.push(ans);
+      p.byKey.set(canon, ans);
+      for (const n of names) { const k = stem(norm(n)); if (k && !p.keys.has(k)) p.keys.set(k, ans); }
+    }
+  }
+  // The hand-written prompts (prompts.js), ready to play.
+  const HAND = (window.ODDBALL_PROMPTS || []).map(p => {
+    const out = { id: p.id, q: p.q, keys: new Map(), byKey: new Map(), answers: [], ready: true };
+    addAnswers(out, p.a.split('|').flatMap((group, g) => group.split(',').map(raw => [g, ...raw.split('/').map(x => x.trim()).filter(Boolean)]).filter(r => r.length > 1)));
+    return out;
   });
+  // The Wikidata bank (bank/index.js): questions now, answers from bank/c<n>.js when a prompt
+  // comes up. Hand prompts with a bank chunk get extra (rare) answers from it too.
+  const BANK = window.ODDBALL_BANK || { p: [], aug: {} };
+  for (const p of HAND) if (BANK.aug[p.id] != null) { p.chunk = BANK.aug[p.id]; p.ready = false; }
+  const handIds = new Set(HAND.map(p => p.id));
+  const PROMPTS = HAND.concat(BANK.p.filter(([id]) => !handIds.has(id))
+    .map(([id, q, chunk]) => ({ id, q, chunk, keys: new Map(), byKey: new Map(), answers: [], ready: false })))
+    .sort((a, b) => a.id - b.id);
+
+  const chunkLoads = new Map();
+  function loadChunk(n) {
+    if (!chunkLoads.has(n)) chunkLoads.set(n, new Promise((ok, fail) => {
+      if (window.ODDBALL_CHUNKS?.[n]) return ok(window.ODDBALL_CHUNKS[n]);
+      const tag = document.createElement('script');
+      tag.src = `bank/c${n}.js`;
+      tag.onload = () => (window.ODDBALL_CHUNKS?.[n] ? ok(window.ODDBALL_CHUNKS[n]) : fail(new Error('empty chunk')));
+      tag.onerror = () => { chunkLoads.delete(n); tag.remove(); fail(new Error('chunk ' + n)); };
+      document.head.appendChild(tag);
+    }));
+    return chunkLoads.get(n);
+  }
+  // Loads the answers for these prompts. Resolves false if any couldn't be loaded.
+  async function ready(prompts) {
+    const need = [...new Set(prompts.filter(p => !p.ready).map(p => p.chunk))];
+    try {
+      const chunks = await Promise.all(need.map(loadChunk));
+      for (const rows of chunks) for (const e of rows) {
+        const p = PROMPTS.find(x => x.id === (e.aug ?? e.id));
+        if (!p || p.ready) continue;
+        addAnswers(p, e.a);
+        p.ready = true;
+      }
+      // A hand prompt whose extras are missing still plays with its own list.
+      for (const p of prompts) if (handIds.has(p.id)) p.ready = true;
+      return prompts.every(p => p.ready);
+    } catch { return false; }
+  }
 
   function lev(a, b, max) {
     if (Math.abs(a.length - b.length) > max) return max + 1;
@@ -155,21 +193,42 @@
       run.score = saved.results.reduce((t, r) => t + r.pts, 0);
     }
     ui.hide();
-    el.innerHTML = '<p class="ob-msg">Loading today\'s answers…</p>';
-    fetchCounts().then(c => {
-      dayCounts = c;
-      nextPrompt();
-    });
+    begin(run, fetchCounts().then(c => { dayCounts = c; }));
   }
 
+  // Free play skips prompts you've had lately (the last SEEN_KEEP), except in an online duel,
+  // where both players must draw the same six from the same seeded Math.random.
+  const SEEN_KEY = 'oddball:seen', SEEN_KEEP = 1500;
   function startFree() {
-    const pool = PROMPTS.slice();
+    const duel = typeof Versus !== 'undefined' && Versus.active();
+    const seen = new Set(duel ? [] : Arcade.load(SEEN_KEY, []));
+    let pool = PROMPTS.filter(p => !seen.has(p.id));
+    if (pool.length < ROUND * 4) pool = PROMPTS.slice();
     const prompts = [];
     while (prompts.length < ROUND && pool.length) prompts.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    if (!duel) Arcade.save(SEEN_KEY, [...seen, ...prompts.map(p => p.id)].slice(-SEEN_KEEP));
     run = { mode: 'free', prompts, i: 0, results: [], score: 0 };
     dayCounts = null;
     ui.hide();
-    nextPrompt();
+    begin(run);
+  }
+
+  // Loads the round's answers, then starts it. Offline, unloaded bank prompts are swapped for
+  // hand-written ones (free play) or retried (the daily).
+  function begin(r, then = Promise.resolve()) {
+    el.innerHTML = '<p class="ob-msg">Loading prompts…</p>';
+    Promise.all([ready(r.prompts), then]).then(([ok]) => {
+      if (run !== r) return;
+      if (!ok && r.mode === 'free') {
+        const spare = HAND.filter(p => !r.prompts.includes(p));
+        r.prompts = r.prompts.map(p => p.ready ? p : spare.splice(Math.floor(Math.random() * spare.length), 1)[0]);
+      } else if (!ok) {
+        el.innerHTML = '<p class="ob-msg">Couldn\'t load today\'s prompts. Check your connection.</p><div class="ob-row"><button class="btn" type="button" data-retry>Try again</button></div>';
+        el.querySelector('[data-retry]').addEventListener('click', () => begin(r));
+        return;
+      }
+      nextPrompt();
+    });
   }
 
   function nextPrompt() {
@@ -359,8 +418,8 @@
     ui.hide();
     run = null;
     el.innerHTML = '<p class="ob-msg">Counting everyone\'s answers…</p>';
-    const counts = await fetchCounts();
     const prompts = dailySet();
+    const [counts] = await Promise.all([fetchCounts(), ready(prompts)]);
     const emoji = saved.results.map(x => x.tier < 0 ? '✖️' : ['⚪', '🟢', '🔵', '🟣', '🟡'][x.tier]).join('');
     const cards = prompts.map((p, k) => {
       const mine = saved.results[k];

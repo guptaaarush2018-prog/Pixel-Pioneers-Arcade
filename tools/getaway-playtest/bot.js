@@ -135,6 +135,15 @@ class Bot {
       if (want === 'story' && !/Finish your current job|first|needs/.test(p.html) && p.button !== 'OK' && p.button !== 'Leave') { h.press(); this.log(`📖 Started chapter ${(s.story || 0) + 1}`); this.goal = null; return; }
       return h.close();
     }
+    if (title.includes('Dot') && want === 'shady') {
+      // A plain crate (not hot, not heavy): the checklist only needs one delivery.
+      const dot = gc.markerOf('fixer'), o = gc.makeShadyOffers(dot).find(x => !x.hot && !x.heavy) || gc.makeShadyOffers(dot)[0];
+      h.close();
+      gc.startShady(dot, o);
+      this.goal = null;
+      this.log(`🗝️ Shady delivery${o.hot ? ' (hot)' : ''}`);
+      return;
+    }
     if (/^(💼|🚕|🍕|🏁|📦|🛻|🚢)/.test(title)) {
       if (want === 'mission' && p.button === 'Start') { h.press(); this.goal = null; this.log(`▶ ${title.replace(/^\S+ /, '')}`); if (title.startsWith('💼')) this.stats.heistAttempts++; return; }
       if (want === 'mission' && this.goal) { this.block(this.goal.key, 90); this.goal = null; }
@@ -225,14 +234,18 @@ class Bot {
     if (gc.drops.length) { const b = gc.drops.slice().sort((a, c) => D(a, pl) - D(c, pl))[0]; return at('drops', b.x, b.y, { act: 'collect' }); }
     if (gc.armored && !gc.armored.broken && s.gun && this.ok('armored')) return at('armored', gc.armored.x, gc.armored.y, { act: 'hunt', target: gc.armored, until: this.t + 90 });
     // The story.
-    const ch = gc.STORY[s.story || 0];
+    // Act 1 only: Act 2 (property, Port Sol, the Moon) isn't on the city checklist the bot plays
+    // for; tools/getaway-playtest/act2-check.js covers it.
+    const ch = (s.story || 0) < 7 ? gc.STORY[s.story || 0] : null;
     if (ch && this.ok('story')) {
       const blocked = ch.needs ? ch.needs() : '';
       if (!blocked) return at('story', M('story').x, M('story').y, { panel: 'story', until: this.t + 300 });
     }
+    // One of Dot's Shady Deliveries, for the jobs checklist.
+    if (!s.shady && gc.markerOf('fixer') && this.ok('shady')) { const mk = M('fixer'); return at('shady', mk.x, mk.y, { panel: 'shady', until: this.t + 300 }); }
     // Heists, in order, as they come off cooldown.
     for (let i = 0; i < gc.HEISTS.length; i++) {
-      if (s.heistDone[i] || !this.heistReady(i) || !this.ok('heist' + i)) continue;
+      if ((gc.HEISTS[i].world || 'city') !== gc.WORLD_ID || s.heistDone[i] || !this.heistReady(i) || !this.ok('heist' + i)) continue;
       if (i >= 2 && rank < 4 && (CAR_RANK[best] ?? 0) < 4) continue;
       if (i >= 4 && (CAR_RANK[best] ?? 0) < 6) continue;
       const mk = gc.markers.find(x => x.kind === 'heist' && x.heist === i);
@@ -393,6 +406,7 @@ class Bot {
       return this.go(tg.x, tg.y, { stop: true, slowEnd: true });
     }
     if (m.kind === 'race') return this.doRace(m);
+    if (m.kind === 'shady' && gc.stars) return this.escape(dt);
     if (m.kind === 'story') return this.doStory(dt, m);
     if (m.kind === 'boost' || (m.kind === 'story' && false)) {
       if (pl.car !== m.target) return this.stealCar(m.target);
@@ -416,7 +430,10 @@ class Bot {
       return this.go(c.x, c.y, { stop: true, near: 90 });
     }
     if (!pl.car) {
-      if (D(pl, c) < 36) { gc.enterNearest(); this.route = null; return; }
+      // E takes the nearest car, so only press it once the one we want is the nearest.
+      const closer = gc.cars.some(o => o !== c && !o.broken && o.role !== 'wreck' && !o.armored && D(o, pl) < D(c, pl));
+      if (D(pl, c) < 36 && !closer) { gc.enterNearest(); this.route = null; return; }
+      if (D(pl, c) < 60) return this.go(c.x, c.y, { stop: false, run: false, foot: true });
       if (D(pl, c) > 700) { const near = this.nearestCar(400, x => x !== c); if (near) { if (D(near, pl) < 38) { gc.enterNearest(); return; } return this.go(near.x, near.y, { run: true }); } }
       return this.go(c.x, c.y, { stop: false, run: true, foot: true });
     }
@@ -445,6 +462,12 @@ class Bot {
       return this.go(tg.x, tg.y, { stop: true, slowEnd: true });
     }
     if (st.t === 'lose') return this.escape(dt);
+    if (st.t === 'prop') {
+      const p = gc.PROPS.filter(q => q.world === gc.WORLD_ID && !gc.hasProp(q.id)).sort((a, b) => a.price - b.price)[0];
+      if (!p || s.cash < p.price || !tg) return;
+      if (D(pl, tg) < 60) { gc.buyProp(p.id); this.h.close(); return; }
+      return this.go(tg.x, tg.y, { stop: true, slowEnd: true });
+    }
     if (st.t === 'buy') { this.goal = { key: 'guns', panel: 'guns' }; return this.toMarker(tg, dt); }
     if (st.t === 'burgle') return this.toDoor(st.door);
     if (st.t === 'holdup') {

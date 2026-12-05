@@ -276,5 +276,5 @@ const Versus = (() => {
   }
   window.addEventListener('pagehide', () => leave());
 
-  return { attach, finished, active: () => !!net?.mine };
+  return { attach, finished, showIntro, active: () => !!net?.mine };
 })();

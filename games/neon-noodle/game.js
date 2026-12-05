@@ -202,6 +202,7 @@
     Arcade.finish(ui, {
       score,
       lines: [`Length ${snake.length} · ${eaten} orbs`],
+      html: Versus.active() ? '' : arenaHtml(),
       onAction: start,
     });
     updateHud();
@@ -238,10 +239,32 @@
           <li><b style="color:#ffd23f">Clocks</b> slow time for 5 seconds.</li>
           <li>The edges wrap around, but rocks appear as you grow. Don't hit them.</li>
         </ul>`,
-        button: 'Play',
+        button: 'Play classic',
         onAction: start,
+        onRender: arenaButtons,
       },
     });
+  }
+
+  // The .io arena (arena.js): a big walled arena shared with other players, or with bots only.
+  const arenaHtml = () => {
+    const pub = typeof PublicLobby !== 'undefined' && PublicLobby.enabled;
+    return `<p class="muted-note" style="margin:12px 0 6px">Arena: steer freely in a huge arena full of noodles. Cut others off and eat what they leave behind.</p>
+      <div class="menu">${pub ? '<button class="btn" type="button" data-arena="online">Public arena <small data-arena-count></small></button>' : ''}<button class="btn secondary" type="button" data-arena="bots">Arena vs bots</button></div>`;
+  };
+  function arenaButtons(panel) {
+    panel.insertAdjacentHTML('beforeend', arenaHtml());
+    const n = panel.querySelector('[data-arena-count]');
+    if (n) PublicLobby.count(ID).then(c => { if (c && n.isConnected) n.textContent = `· ${c} playing`; });
+  }
+  // Delegated, so the buttons work on the intro and on the game-over panel alike.
+  document.getElementById('overlay').addEventListener('click', e => {
+    const b = e.target.closest('[data-arena]');
+    if (b && !NoodleArena.active && !Versus.active()) openArena(b.dataset.arena);
+  });
+  function openArena(how) {
+    state = 'ready';
+    NoodleArena.open({ ui, how, onExit: () => { updateHud(); showIntro(); } });
   }
 
   window.addEventListener('keydown', e => {
@@ -447,7 +470,7 @@
     }
     shake = Math.max(0, shake - dt * 0.03);
 
-    draw();
+    if (!NoodleArena.active) draw();
     requestAnimationFrame(frame);
   }
 

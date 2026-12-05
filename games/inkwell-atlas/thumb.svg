@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="20%" r="90%"><stop offset="0" stop-color="#3a2f4a"/><stop offset="1" stop-color="#120e18"/></radialGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf3dc"/><stop offset="1" stop-color="#e8d6ab"/></linearGradient>
+    <radialGradient id="red" cx="50%" cy="60%" r="70%"><stop offset="0" stop-color="#ff9a8a"/><stop offset=".5" stop-color="#e0524f"/><stop offset="1" stop-color="#6a1a20"/></radialGradient>
+    <radialGradient id="teal" cx="50%" cy="60%" r="70%"><stop offset="0" stop-color="#9af0e6"/><stop offset=".5" stop-color="#22b3aa"/><stop offset="1" stop-color="#0c3f45"/></radialGradient>
+    <radialGradient id="amber" cx="50%" cy="60%" r="70%"><stop offset="0" stop-color="#ffe0a0"/><stop offset=".5" stop-color="#e3a23b"/><stop offset="1" stop-color="#5a3410"/></radialGradient>
+    <radialGradient id="body" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#9a8cff"/><stop offset=".55" stop-color="#5b4bb5"/><stop offset="1" stop-color="#2a1f5a"/></radialGradient>
+    <radialGradient id="cost" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#fff3c0"/><stop offset=".4" stop-color="#ffcf5a"/><stop offset="1" stop-color="#c97a10"/></radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#bg)"/>
+  <!-- map paper behind -->
+  <g transform="translate(176 14) rotate(4)">
+    <rect width="130" height="100" rx="8" fill="url(#paper)" stroke="#5a4632" stroke-width="2.5"/>
+    <path d="M20 84 Q40 64 54 70 T86 46 T112 22" fill="none" stroke="#b0322e" stroke-width="3"/>
+    <path d="M24 30 Q50 40 70 26 M30 60 Q60 54 70 76" fill="none" stroke="#5a4632" stroke-width="2" stroke-dasharray="2 5" opacity=".6"/>
+    <circle cx="20" cy="84" r="7" fill="#f8f0d8" stroke="#5a4632" stroke-width="2"/>
+    <circle cx="54" cy="70" r="7" fill="#f8f0d8" stroke="#5a4632" stroke-width="2"/>
+    <circle cx="86" cy="46" r="7" fill="#f8f0d8" stroke="#5a4632" stroke-width="2"/>
+    <circle cx="112" cy="22" r="10" fill="#f3d6cf" stroke="#b0322e" stroke-width="2.5"/>
+    <text x="112" y="27" font-size="12" text-anchor="middle">👑</text>
+  </g>
+  <!-- creature -->
+  <g transform="translate(222 92)">
+    <ellipse cx="0" cy="62" rx="40" ry="6" fill="#000" opacity=".35"/>
+    <path d="M-40 60 Q-44 20 -20 0 Q0 -16 20 0 Q44 20 40 60 Q32 54 24 60 Q16 54 8 60 Q0 54 -8 60 Q-16 54 -24 60 Q-32 54 -40 60Z" fill="url(#body)" stroke="#1d1626" stroke-width="2.5"/>
+    <circle cx="-12" cy="24" r="8" fill="#fff" stroke="#1d1626" stroke-width="1.5"/><circle cx="-11" cy="25" r="4" fill="#1d1626"/>
+    <circle cx="12" cy="24" r="8" fill="#fff" stroke="#1d1626" stroke-width="1.5"/><circle cx="13" cy="25" r="4" fill="#1d1626"/>
+    <path d="M-20 12 L-4 18 M20 12 L4 18" stroke="#1d1626" stroke-width="3" stroke-linecap="round"/>
+    <path d="M-10 40 Q0 48 10 40" fill="#3a1222" stroke="#1d1626" stroke-width="2"/>
+    <g transform="translate(0 -24)"><rect x="-18" y="-10" width="36" height="18" rx="9" fill="#000" opacity=".6"/><text x="-6" y="4" font-size="11" text-anchor="middle">⚔️</text><text x="9" y="5" font-family="Arial Black, Arial" font-weight="900" font-size="11" fill="#ff8a7a">12</text></g>
+  </g>
+  <!-- splats -->
+  <g fill="#1d1626"><circle cx="170" cy="120" r="5"/><circle cx="160" cy="112" r="3"/><circle cx="178" cy="134" r="2.5"/></g>
+  <!-- fanned cards -->
+  <g transform="translate(26 196) rotate(-16)">
+    <rect y="-118" width="74" height="104" rx="9" fill="#e3a23b" stroke="#1d1626" stroke-width="2"/>
+    <rect x="4" y="-114" width="66" height="96" rx="7" fill="url(#paper)"/>
+    <rect x="9" y="-96" width="56" height="34" rx="5" fill="url(#amber)"/><text x="37" y="-72" font-size="20" text-anchor="middle">⚙️</text>
+    <rect x="12" y="-54" width="50" height="4" rx="2" fill="#2a1f2e" opacity=".5"/><rect x="16" y="-44" width="42" height="4" rx="2" fill="#2a1f2e" opacity=".3"/>
+  </g>
+  <g transform="translate(70 186) rotate(-4)">
+    <rect y="-126" width="74" height="104" rx="9" fill="#22b3aa" stroke="#1d1626" stroke-width="2"/>
+    <rect x="4" y="-122" width="66" height="96" rx="7" fill="url(#paper)"/>
+    <rect x="9" y="-104" width="56" height="34" rx="5" fill="url(#teal)"/><text x="37" y="-80" font-size="20" text-anchor="middle">🌊</text>
+    <rect x="12" y="-62" width="50" height="4" rx="2" fill="#2a1f2e" opacity=".5"/><rect x="16" y="-52" width="42" height="4" rx="2" fill="#2a1f2e" opacity=".3"/>
+  </g>
+  <g transform="translate(118 180) rotate(10)">
+    <rect y="-130" width="78" height="108" rx="9" fill="#e0524f" stroke="#f2c14e" stroke-width="3"/>
+    <rect x="4" y="-126" width="70" height="100" rx="7" fill="url(#paper)"/>
+    <text x="10" y="-112" font-family="Georgia, serif" font-weight="900" font-size="9" fill="#2a1f2e">Quill Slash</text>
+    <rect x="9" y="-106" width="60" height="36" rx="5" fill="url(#red)"/><text x="39" y="-80" font-size="22" text-anchor="middle">✒️</text>
+    <text x="39" y="-52" font-family="Arial" font-size="9" text-anchor="middle" fill="#2a1f2e">Deal <tspan font-weight="900">9</tspan> damage.</text>
+    <circle cx="2" cy="-128" r="11" fill="url(#cost)" stroke="#1d1626" stroke-width="2"/>
+    <text x="2" y="-123.5" font-family="Arial Black, Arial" font-weight="900" font-size="13" text-anchor="middle" fill="#fff">1</text>
+  </g>
+  <!-- title -->
+  <text x="14" y="32" font-family="Georgia, serif" font-weight="900" font-size="26" fill="#f3ead2" stroke="#1d1626" stroke-width="4" paint-order="stroke">Inkwell</text>
+  <text x="18" y="54" font-family="Georgia, serif" font-style="italic" font-weight="900" font-size="22" fill="#f2c14e" stroke="#1d1626" stroke-width="4" paint-order="stroke">Atlas</text>
+</svg>

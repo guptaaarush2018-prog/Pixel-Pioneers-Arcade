@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Kart Kaboom · Pixel Pioneers Arcade</title>
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/css/arcade.css">
+  <style>
+    .kk .stage { padding: 0; overflow: hidden; }
+    .kk #view { position: absolute; inset: 0; }
+    .kk #view canvas { width: 100%; height: 100%; border: 0; border-radius: 0; display: block; }
+    .kk .overlay { background: rgba(14, 10, 30, .5); backdrop-filter: blur(3px); }
+    .kk .panel { max-width: min(720px, 100%); }
+    .kk-hud { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: #fff; font-weight: 800; text-shadow: 0 2px 6px rgba(0,0,0,.5); }
+    .kk-hud[hidden] { display: none; }
+    .kk-box { padding: 8px 12px; border-radius: 14px; background: linear-gradient(180deg, rgba(30,20,60,.6), rgba(30,20,60,.38)); border: 1px solid rgba(255,255,255,.18); }
+    .kk-tl { position: absolute; left: 12px; top: 12px; display: grid; gap: 8px; }
+    .kk-shields { display: flex; gap: 6px; font-size: 26px; line-height: 1; }
+    .kk-shields span { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff 0 12%, var(--c, #59d8ff) 40%, rgba(0,0,0,.25) 100%); box-shadow: 0 0 12px var(--c, #59d8ff); transition: transform .2s, opacity .2s; }
+    .kk-shields span.off { opacity: .18; transform: scale(.7); box-shadow: none; filter: grayscale(1); }
+    .kk-stat { font-size: 13px; letter-spacing: .06em; }
+    .kk-stat b { font-size: 22px; margin-left: 4px; font-variant-numeric: tabular-nums; }
+    .kk-item { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: 78px; height: 78px; border-radius: 18px; display: grid; place-items: center; font-size: 40px; background: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.06)); border: 2px solid rgba(255,255,255,.4); box-shadow: 0 6px 20px rgba(0,0,0,.35), inset 0 2px 0 rgba(255,255,255,.3); }
+    .kk-item small { position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: .1em; white-space: nowrap; text-transform: uppercase; }
+    .kk-item.roll { animation: kkroll .09s linear infinite; }
+    @keyframes kkroll { 50% { transform: translateX(-50%) scale(1.06) rotate(4deg); } }
+    .kk-board { position: absolute; right: 12px; top: 12px; min-width: 170px; font-size: 13px; }
+    .kk-board div { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
+    .kk-board div.me { color: #ffe66b; }
+    .kk-board div.out { opacity: .4; text-decoration: line-through; }
+    .kk-board i { font-style: normal; letter-spacing: 1px; }
+    .kk-feed { position: absolute; right: 12px; bottom: 14px; display: grid; gap: 4px; justify-items: end; font-size: 13px; }
+    .kk-feed div { padding: 3px 9px; border-radius: 9px; background: rgba(20,12,40,.55); }
+    .kk-banner { position: absolute; left: 0; right: 0; top: 26%; text-align: center; opacity: 0; transform: translateY(8px) scale(.94); transition: opacity .25s, transform .25s; }
+    .kk-banner.on { opacity: 1; transform: none; }
+    .kk-banner b { display: block; font-size: clamp(28px, 6.5vw, 60px); letter-spacing: .03em; text-shadow: 0 3px 0 rgba(0,0,0,.2), 0 4px 24px rgba(0,0,0,.5); }
+    .kk-banner small { display: block; margin-top: 6px; font-size: clamp(12px, 2vw, 16px); letter-spacing: .14em; text-transform: uppercase; }
+    .kk-speed { position: absolute; left: 12px; bottom: 14px; font-size: 13px; }
+    .kk-speed b { font-size: 26px; font-variant-numeric: tabular-nums; }
+    .kk-drift { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 8px; font-size: 12px; opacity: 0; }
+    .kk-drift.on { opacity: 1; }
+    #kk-map { position: absolute; left: 12px; bottom: 56px; width: 120px; height: 120px; border-radius: 50%; background: rgba(20,12,40,.45); border: 1px solid rgba(255,255,255,.2); }
+    .kk-flash { position: absolute; inset: 0; background: #ff3355; opacity: 0; pointer-events: none; z-index: 1; }
+    .kk-title { margin: 0; font-size: 44px; letter-spacing: .04em; line-height: 1; background: linear-gradient(180deg, #fff 25%, #ffb347 70%, #ff5e62); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 0 rgba(0,0,0,.3)); }
+    .kk-sub { margin: 6px 0 10px; color: var(--muted); font-size: 13px; }
+    .kk-pick { display: flex; gap: 6px; margin: 4px 0 10px; }
+    .kk-pick .btn { flex: 1; padding: 7px 4px; font-size: 14px; flex-direction: column; line-height: 1.2; }
+    .kk-pick small { font-weight: 400; opacity: .8; font-size: 11px; }
+    .kk-label { text-align: left; font-size: 12px; color: var(--muted); margin: 0; }
+    .kk-colors { display: flex; gap: 6px; justify-content: center; margin: 4px 0 10px; flex-wrap: wrap; }
+    .kk-colors button { width: 30px; height: 30px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+    .kk-colors button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+    .kk-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+    .kk-table td { padding: 3px 6px; text-align: left; }
+    .kk-table td:last-child { text-align: right; }
+    .kk-table tr.me td { color: var(--accent); font-weight: 700; }
+    .kk-items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; text-align: left; font-size: 11px; line-height: 1.3; margin: 6px 0 8px; color: var(--muted); }
+    .kk-items div { padding: 5px 8px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+    .kk-items b { display: block; font-size: 13px; color: var(--text); }
+    .kk .panel { max-height: calc(100% - 16px); overflow: auto; }
+    .kk-pick .btn { padding: 5px 4px; }
+    .kk .touchpad button#t-item { background: var(--accent); color: var(--accent-ink); }
+  </style>
+</head>
+<body class="game kk" data-game="kart-kaboom">
+  <header class="topbar">
+    <a class="back" href="../../index.html">← All games</a>
+    <h1>Kart Kaboom</h1>
+    <div class="stats">
+      <span>KOs<b id="s-kos">0</b></span>
+      <span>Time<b id="s-time">-</b></span>
+      <span>Best<b id="best">0</b></span>
+    </div>
+    <button class="icon-btn" id="mute" type="button">Sound on</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div id="view"></div>
+    <div class="kk-flash" id="kk-flash"></div>
+    <div class="kk-hud" id="kk-hud" hidden>
+      <div class="kk-tl">
+        <div class="kk-box kk-shields" id="kk-shields"><span></span><span></span><span></span></div>
+        <div class="kk-box kk-stat">KOs<b id="kk-kos">0</b> &nbsp; <span id="kk-clock"></span></div>
+      </div>
+      <div class="kk-item" id="kk-item"><span></span><small></small></div>
+      <div class="kk-box kk-board" id="kk-board"></div>
+      <canvas id="kk-map" width="240" height="240"></canvas>
+      <div class="kk-speed"><b id="kk-spd">0</b> km/h<span class="kk-drift" id="kk-drift">DRIFT</span></div>
+      <div class="kk-feed" id="kk-feed"></div>
+    </div>
+    <div class="kk-hud" style="z-index:2"><div class="kk-banner" id="kk-banner"><b></b><small></small></div></div>
+    <div class="overlay" id="overlay" hidden></div>
+  </main>
+
+  <p class="help"><kbd>W</kbd>/<kbd>↑</kbd> gas · <kbd>S</kbd>/<kbd>↓</kbd> brake &amp; reverse · <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer · hold <kbd>Shift</kbd> to drift (let go for a boost) · <kbd>Space</kbd> or <kbd>E</kbd> use item · <kbd>Q</kbd> throw it backwards · <kbd>C</kbd> look back · <kbd>Esc</kbd> pause</p>
+  <div class="touchpad">
+    <button id="t-left" type="button">◀</button>
+    <button id="t-right" type="button">▶</button>
+    <button id="t-drift" type="button">Drift</button>
+    <button id="t-item" type="button">Item</button>
+    <button id="t-brake" type="button">Brake</button>
+    <button id="t-gas" type="button">Gas</button>
+  </div>
+
+  <script src="../../assets/js/config.js"></script>
+  <script src="../../assets/js/catalog.js?v=20261205"></script>
+  <script src="../../assets/js/arcade.js"></script>
+  <script src="../../assets/js/filter.js"></script>
+  <script src="../../assets/js/friends.js"></script>
+  <script src="../../assets/js/online.js"></script>
+  <script src="../../assets/js/chat.js"></script>
+  <script src="../../assets/js/invites.js"></script>
+  <script src="../../assets/js/relay.js"></script>
+  <script src="../../assets/js/public-lobby.js"></script>
+  <script src="../../assets/vendor/three.global.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

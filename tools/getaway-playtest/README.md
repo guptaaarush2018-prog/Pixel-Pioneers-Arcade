@@ -9,6 +9,22 @@ npm run playtest:getaway                      # 6 hours of play, seed 1
 node tools/getaway-playtest/run.js --hours 3 --seed 4 --verbose --json report.json
 ```
 
+The bot plays the city's checklist only (Act 1 of the story). Two quicker scripted checks cover
+the rest:
+
+```
+node tools/getaway-playtest/g1-check.js     # street heat, Shady Deliveries, stats, subway rules
+node tools/getaway-playtest/act2-check.js   # stamina, property, Act 2 story, Port Sol, the Moon, PvP
+node tools/getaway-playtest/shared-check.js # two linked players: shared chases, hits on their cops, news
+```
+
+`shared-check.js` loads two games and links them as online friends through a fake connection
+that passes their messages across between steps. It also draws real frames (both views) onto
+stand-in canvases, with `gl3d.js` loaded on a fake WebGL, to catch crashes in the drawing code.
+
+`act2-check.js` travels between worlds the way the game does: the ferry or rocket writes the save,
+and the check loads the game again from that save (the page would reload).
+
 It runs the real `games/getaway-city/game.js` headless in Node (`harness.js`): the page, canvas,
 sound and online parts are stubbed and the simulation is stepped by hand at 60 steps a second,
 about 35 times faster than real time. `Date.now()` follows the game clock, so heist cooldowns

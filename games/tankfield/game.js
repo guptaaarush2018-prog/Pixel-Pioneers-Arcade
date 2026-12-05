@@ -6,7 +6,11 @@
    LIVE_KILLS kills (or the most when the clock runs out).
    Solo runs that reach 20,000 xp meet Sovereign, a level 45 boss tank driven by a neural net
    trained in tools/sovereign/ (weights in sovereign/latest.json). He plays by the same rules and
-   inputs as you; if the weights fail to load, a rule bot stands in and grants no flags. */
+   inputs as you; if the weights fail to load, a rule bot stands in and grants no flags.
+   Team battle (offline, 2v2 or 4v4, bots fill the seats): Blue vs Red on one of the arenas in
+   core.js MAPS (walls, bushes, boost pads, mud), a point per enemy destroyed and per few seconds
+   holding the hill, first to the goal. Between rounds you vote on the next arena. The live 1v1
+   also rotates through the arenas (the host picks and sends the map id in 'start'). */
 (() => {
   const ID = 'tankfield';
   const W = 960, H = 540, TAU = Math.PI * 2;
@@ -26,13 +30,15 @@
   const { AW, AH, MID_W, MID_H, STATS, MAX_STAT, TURRETS, SHAPE_KINDS, xpFor, radius, shotSpeed, shotRange, maxHp } = C;
   const T = t => TURRETS[t.turret];
   // All the rules live in core.js; this file draws, listens and keeps score.
-  const newWorld = shapes => C.createWorld({ rng: () => Math.random(), shapes });
+  const newWorld = (shapes, map = null) => C.createWorld({ rng: () => Math.random(), shapes, map });
   let world = newWorld(SHAPES);
   const controls = new Map();
 
   let me = null, state = 'menu', cam = { x: AW / 2, y: AH / 2, z: 0.8 }, time = 0, aimMode = Arcade.load('tank:aim', 'auto');
   let mouse = { x: W / 2, y: H / 2, down: false }, kills = 0, picking = null;
   const spend = (t, i) => C.spend(world, t, i);
+  // 'ffa': the classic solo arena (and the online modes); 'team': a team battle vs bots.
+  let mode = 'ffa', teamCfg = null, teamEndT = 0, teamRespawnT = 0;
 
   // ---------- Sovereign ----------
   const BOSS_XP = 20000, BOSS_DIST = 1300;
@@ -45,7 +51,7 @@
   let bossWeights, bossWeightsP = null, boss = null, bannerT = 0, banner = null;
   const showBanner = (text, sub) => { banner = { text, sub }; bannerT = 4; };
   const prefetchBoss = () => { bossWeightsP = bossWeightsP || Sov.loadWeights(ID).then(w => { bossWeights = w; }); };
-  const soloRun = () => !netMode && !(typeof Versus !== 'undefined' && Versus.active());
+  const soloRun = () => !netMode && mode === 'ffa' && !(typeof Versus !== 'undefined' && Versus.active());
 
   // What drives Sovereign's tank: the net when the weights loaded, else a rule bot (no flags).
   function bossBrain(t) {
@@ -82,7 +88,7 @@
     const t = boss.tank;
     if (boss.fallback) {
       const rivals = new Set(world.tanks.filter(o => o !== opp && o !== t));
-      const b = C.botControl(world, t, dt, { ignore: rivals });
+      const b = C.botControl(world, t, dt, { ignore: rivals, hunt: opp });
       return { mx: b.mx, my: b.my, aim: null, fire: false };
     }
     boss.decisionT -= dt;
@@ -123,12 +129,16 @@
 
   function start() {
     leavePub();
-    netMode = null; rival = null;
+    netMode = null; rival = null; mode = 'ffa'; teamCfg = null;
     world = newWorld(SHAPES);
     fx.clear();
     me = C.makeTank(world, { name: 'You', color: '#4f8cff', bot: false });
     world.tanks.push(me);
-    me.x = AW / 2 + R(-300, 300); me.y = AH / 2 + R(-200, 200);
+    // Start in the quiet outer ring (squares and triangles), away from the scrum in the middle;
+    // the rivals are then placed at least 600 away (C.place).
+    const sa = R(0, TAU);
+    me.x = AW / 2 + Math.cos(sa) * AW * 0.36; me.y = AH / 2 + Math.sin(sa) * AH * 0.36;
+    C.giveGrace(world, me);
     const names = [...NAMES].sort(() => Math.random() - 0.5);
     for (let i = 0; i < RIVALS; i++) {
       const b = C.makeTank(world, { name: names[i], color: COLORS[i % COLORS.length], bot: true });
@@ -168,6 +178,10 @@
       if (!me.alive) { liveRespawnT -= dt; if (liveRespawnT <= 0) liveRespawn(); }
       me.shield = Math.max(0, (me.shield || 0) - dt);
     }
+    if (mode === 'team') {
+      if (!me.alive) { teamRespawnT -= dt; if (teamRespawnT <= 0) { C.teamRespawn(world, me); cam.x = me.x; cam.y = me.y; } }
+      if (teamEndT > 0 && (teamEndT -= dt) <= 0) return endTeam();
+    }
     // You.
     controls.clear();
     if (me.alive) {
@@ -180,13 +194,16 @@
         let bd = Math.max(520 * (T(me).range || 1), Math.min(shotRange(me) * 0.9, 1400)), bs = -Infinity;
         for (const o of world.tanks) {
           if (o === me || !o.alive) continue;
+          if (o.team !== undefined && o.team === me.team) continue;
+          if (C.hiddenFrom(world, o, me)) continue;
           const d = Math.hypot(o.x - me.x, o.y - me.y);
+          if (world.map && C.lineBlocked(world, me.x, me.y, o.x, o.y)) continue;
           // Only tanks that are after you, or right on top of you: auto-aim shouldn't start fights.
           if (world.truce && world.truce(o, me)) continue;
-          const hostile = (o.remote && !o.bot) || (boss && o === boss.tank) || (o.ai?.mode === 'fight' && o.ai.target === me) || (o.remote && o.bot && d < 520) || d < 260;
+          const hostile = mode === 'team' || (o.remote && !o.bot) || (boss && o === boss.tank) || (o.ai?.mode === 'fight' && o.ai.target === me) || (o.remote && o.bot && d < 520) || d < 260;
           if (hostile && d < bd) { bs = 1e9 - d; auto = o; bd = d; }
         }
-        if (!auto) for (const s of world.shapes) { const d = Math.hypot(s.x - me.x, s.y - me.y); if (d > 460) continue; const sc = s.k.xp / (d + 60); if (sc > bs) { bs = sc; auto = s; } }
+        if (!auto) for (const s of world.shapes) { const d = Math.hypot(s.x - me.x, s.y - me.y); if (d > 460 || (world.map && C.lineBlocked(world, me.x, me.y, s.x, s.y))) continue; const sc = s.k.xp / (d + 60); if (sc > bs) { bs = sc; auto = s; } }
         if (auto) { const d = Math.hypot(auto.x - me.x, auto.y - me.y), lead = d / shotSpeed(me); want = Math.atan2(auto.y + (auto.vy || 0) * lead - me.y, auto.x + (auto.vx || 0) * lead - me.x); }
       }
       me.a += angDiff(want, me.a) * Math.min(1, dt * (aimMode === 'mouse' ? 30 : 12));
@@ -201,9 +218,10 @@
     const raid = netMode === 'pub' && boss && boss.raid && boss.tank.alive && !boss.tank.remote;
     if (raid) { const opp = raidTarget(dt); controls.set(boss.tank, opp ? bossControl(dt, opp) : { mx: 0, my: 0, fire: false }); }
     bannerT = Math.max(0, bannerT - dt);
-    // A new player gets 30 seconds to find their feet (the bots' grace), unless they start the fight.
+    // Bots spare a freshly spawned player (C.giveGrace) and players far below their level, unless
+    // that player starts the fight (core.js botControl).
     const makesShapes = netMode === 'live' ? live.host : netMode === 'pub' ? pubAuth() : true;
-    C.step(world, dt, controls, { spawnShapes: makesShapes, graceTarget: netMode ? null : me, graceUntil: 30, ignore: duel ? new Set([me, boss.tank]) : raid ? new Set([boss.tank]) : undefined });
+    C.step(world, dt, controls, { spawnShapes: makesShapes, teamRules: teamEndT <= 0, ignore: duel ? new Set([me, boss.tank]) : raid ? new Set([boss.tank]) : undefined });
     handleEvents();
     cam.x = Gfx.approach(cam.x, me.x, 6, dt);
     cam.y = Gfx.approach(cam.y, me.y, 6, dt);
@@ -237,6 +255,14 @@
         // Raid: who did how much to Sovereign, for the reward split.
         if (netMode === 'pub' && boss && boss.raid && e.target === boss.tank && pubAuth()) { const k = e.by === me ? pub.lobby.slot : e.by?.slot; if (k !== undefined) pub.dmg[k] = (pub.dmg[k] || 0) + e.n; }
         if (e.sx !== undefined) fx.burst(3, () => ({ x: e.sx, y: e.sy, vx: R(-80, 80), vy: R(-80, 80), life: 0.25, size: 2, color: '#fff', shape: 'spark' }));
+      } else if (e.type === 'wallHit') {
+        if (Math.abs(e.x - cam.x) < 900 && Math.abs(e.y - cam.y) < 700) fx.burst(4, () => ({ x: e.x, y: e.y, vx: R(-90, 90), vy: R(-90, 90), life: R(0.15, 0.35), size: R(2, 3.5), color: Math.random() < 0.5 ? e.color : '#b9b1a3', drag: 4, shape: 'square', spin: R(-9, 9) }));
+      } else if (e.type === 'teamScore') {
+        teamPop(e);
+      } else if (e.type === 'hillTaken') {
+        if (mode === 'team') { floats.add(`${TEAMS[e.team].name} took the hill`, world.team.hill.x, world.team.hill.y - 40, { color: TEAMS[e.team].main, size: 16 }); Arcade.tone({ freq: e.team === me.team ? 660 : 330, to: e.team === me.team ? 990 : 220, dur: 0.25, type: 'triangle', vol: 0.04 }); }
+      } else if (e.type === 'teamWin') {
+        if (mode === 'team' && teamEndT <= 0) { teamEndT = 1.6; teamResultBanner(e.team); }
       } else if (e.type === 'shapeKilled') {
         const s = e.s;
         if (netMode === 'live' || netMode === 'pub') goneShapes.add(s.id);
@@ -261,13 +287,17 @@
         if (t === me && boss && !boss.raid && boss.tank.alive && !boss.outcome) { boss.outcome = e.by === boss.tank ? 'loss' : 'other'; finishBoss(boss.outcome); }
         if (t === me) {
           shake.add(0.8);
-          if (netMode === 'live') liveDied(e.by); else if (netMode === 'pub') pubDied(e.by); else setTimeout(gameOver, 1000);
+          if (netMode === 'live') liveDied(e.by); else if (netMode === 'pub') pubDied(e.by);
+          else if (mode === 'team') { teamRespawnT = C.TEAM_RESPAWN; picking = null; }
+          else setTimeout(gameOver, 1000);
         } else if (e.by === me) {
           kills++;
           floats.add(`${t.name} destroyed! +${e.xp}`, t.x, t.y - 30, { color: '#ffd23f', size: 18 });
           shake.add(0.3);
           Arcade.flag('tankfield-kill');
           if (kills >= 5) Arcade.flag('tankfield-five');
+        } else if (mode === 'team' && Math.hypot(t.x - me.x, t.y - me.y) < 900) {
+          floats.add(`${e.by ? e.by.name : 'Shapes'} got ${t.name}`, t.x, t.y - 30, { color: t.team === me.team ? '#ff9aa2' : '#bfe0ff', size: 13 });
         }
       }
     }
@@ -285,7 +315,7 @@
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     const n = +e.key;
     if (n >= 1 && n <= 7) {
-      if (picking && n <= picking.length) { me.turret = picking[n - 1]; picking = null; Arcade.tone({ freq: 440, to: 880, dur: 0.2, type: 'triangle', vol: 0.05 }); Arcade.flag('tankfield-turret'); if (me.level >= 20) Arcade.flag('tankfield-final'); }
+      if (picking && n <= picking.length) { C.setTurret(world, me, picking[n - 1]); picking = null; Arcade.tone({ freq: 440, to: 880, dur: 0.2, type: 'triangle', vol: 0.05 }); Arcade.flag('tankfield-turret'); if (me.level >= 20) Arcade.flag('tankfield-final'); }
       else if (!picking && spend(me, n - 1)) Arcade.tone({ freq: 600 + n * 40, dur: 0.06, type: 'triangle', vol: 0.04 });
     }
     if (e.code === 'KeyQ') { aimMode = aimMode === 'auto' ? 'mouse' : 'auto'; Arcade.save('tank:aim', aimMode); floats.add(aimMode === 'auto' ? 'Auto-aim on' : 'Aim with the mouse', me.x, me.y - 50, { color: '#fff', size: 14 }); }
@@ -308,6 +338,7 @@
     if (state === 'play' && netMode === 'live') return livePause();
     if (state === 'play' && netMode === 'pub') return pubPause();
     if (state !== 'play' || (typeof Versus !== 'undefined' && Versus.active())) return;
+    if (mode === 'team') return teamPause();
     state = 'paused';
     ui.show({ title: 'Paused', html: `<p>Level ${me.level} ${T(me).name}</p>`, button: 'Resume', onAction: () => { state = 'play'; ui.hide(); } });
   }
@@ -354,6 +385,17 @@
 
   function drawTank(t) {
     const r = radius(t), sc = r / 22, tur = T(t), flash = t.hitT > 0;
+    // In a bush: see-through (you only see yourself, teammates and enemies close by in there).
+    const bushed = world.map && C.inBush(world, t.x, t.y);
+    if (bushed) ctx.globalAlpha = 0.6;
+    // Team colours: a ring on the ground in the team's colour.
+    if (t.team !== undefined) {
+      ctx.fillStyle = TEAMS[t.team].main; ctx.globalAlpha *= 0.28;
+      ctx.beginPath(); ctx.arc(t.x, t.y, r + 9, 0, TAU); ctx.fill();
+      ctx.globalAlpha = bushed ? 0.6 : 1;
+      ctx.strokeStyle = TEAMS[t.team].main; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(t.x, t.y, r + 9, 0, TAU); ctx.stroke();
+    }
     Gfx.shadow(ctx, t.x + 3, t.y + 5, r * 1.05, r * 0.8, 0.3);
     ctx.save();
     ctx.translate(t.x, t.y);
@@ -379,15 +421,137 @@
       ctx.strokeStyle = `rgba(255,210,63,${0.35 + 0.25 * Math.sin(time * 5)})`; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(t.x, t.y, r + 10, 0, TAU); ctx.stroke();
     }
-    if (t.shield > 0) {
+    if (t.shield > 0 || t.spawnSafe > world.time) {
       ctx.strokeStyle = `rgba(126,240,255,${0.4 + 0.3 * Math.sin(time * 12)})`; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(t.x, t.y, r + 8, 0, TAU); ctx.stroke();
     }
-    if (t.hp < t.max) Gfx.bar(ctx, t.x - r, t.y + r + 8, r * 2, 5, Math.max(0, t.hp) / t.max, t === me ? '#3ccf8e' : '#ff5c5c');
-    if (t !== me) Gfx.text(ctx, `${t.name} · ${t.level}`, t.x, t.y - r - 14, { size: 12, color: '#fff', width: 3 });
+    // Spawn protection (C.giveGrace): a dashed green ring, and a countdown under your own tank.
+    const safe = t === me && t.safeUntil > world.time ? t.safeUntil - world.time : 0;
+    if (safe > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(60,207,142,${safe < 5 ? 0.3 + 0.3 * Math.sin(time * 14) : 0.55})`; ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]); ctx.lineDashOffset = -time * 20;
+      ctx.beginPath(); ctx.arc(t.x, t.y, r + 14, 0, TAU); ctx.stroke();
+      ctx.restore();
+      Gfx.text(ctx, `Bots ignore you · ${Math.ceil(safe)}s`, t.x, t.y + r + 30, { size: 12, color: '#3ccf8e', width: 3 });
+    }
+    const friend = t === me || (t.team !== undefined && t.team === me.team);
+    if (t.hp < t.max) Gfx.bar(ctx, t.x - r, t.y + r + 8, r * 2, 5, Math.max(0, t.hp) / t.max, friend ? '#3ccf8e' : '#ff5c5c');
+    if (t !== me) Gfx.text(ctx, `${t.name} · ${t.level}`, t.x, t.y - r - 14, { size: 12, color: t.team !== undefined ? Gfx.shade(TEAMS[t.team].main, 0.55) : '#fff', width: 3 });
+    ctx.globalAlpha = 1;
   }
 
-  const grid = Gfx.sprite(80, 80, 0, 0, g => { g.fillStyle = '#d8dde6'; g.fillRect(0, 0, 80, 80); g.strokeStyle = 'rgba(80,90,110,0.12)'; g.lineWidth = 2; g.strokeRect(0, 0, 80, 80); });
+  // ---------- Terrain ----------
+
+  const grids = new Map();
+  const gridFor = look => {
+    const key = look ? look.ground : 'default';
+    if (!grids.has(key)) grids.set(key, Gfx.sprite(80, 80, 0, 0, g => { g.fillStyle = look ? look.ground : '#d8dde6'; g.fillRect(0, 0, 80, 80); g.strokeStyle = look ? look.line : 'rgba(80,90,110,0.12)'; g.lineWidth = 2; g.strokeRect(0, 0, 80, 80); }));
+    return grids.get(key);
+  };
+  // Each bush is a clump of leafy circles, laid out once per arena.
+  const clumps = new WeakMap();
+  function clumpOf(b) {
+    if (!clumps.has(b)) {
+      const n = 6 + Math.round(b.r / 30), out = [];
+      let seed = Math.round(b.x * 7 + b.y * 13);
+      const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+      for (let k = 0; k < n; k++) { const a = k / n * TAU + rnd() * 0.6, d = b.r * (0.35 + rnd() * 0.38); out.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, r: b.r * (0.42 + rnd() * 0.2), ph: rnd() * TAU }); }
+      out.push({ x: 0, y: 0, r: b.r * 0.55, ph: 0 });
+      clumps.set(b, out);
+    }
+    return clumps.get(b);
+  }
+  function drawGround(vis) {
+    const m = world.map;
+    if (!m) return;
+    for (const z of m.zones) {
+      if (!vis(z.x + z.w / 2, z.y + z.h / 2, Math.max(z.w, z.h))) continue;
+      ctx.save();
+      Gfx.roundRect(ctx, z.x, z.y, z.w, z.h, 18);
+      if (z.k === 'boost') {
+        const g = ctx.createLinearGradient(z.x, z.y, z.x, z.y + z.h);
+        g.addColorStop(0, 'rgba(80,220,255,0.38)'); g.addColorStop(1, 'rgba(40,150,255,0.3)');
+        ctx.fillStyle = g; ctx.fill();
+        ctx.strokeStyle = 'rgba(40,170,255,0.55)'; ctx.lineWidth = 3; ctx.stroke();
+        ctx.clip();
+        // Chevrons drifting toward the middle of the arena.
+        const horiz = z.w >= z.h, dir = horiz ? (z.x + z.w / 2 < world.w / 2 ? 1 : -1) : (z.y + z.h / 2 < world.h / 2 ? 1 : -1);
+        const len = horiz ? z.w : z.h, across = horiz ? z.h : z.w, off = (time * 120 * dir) % 90;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (let p = -90; p < len + 90; p += 90) {
+          const u = p + off, c = across / 2, k = across * 0.28;
+          ctx.beginPath();
+          if (horiz) { ctx.moveTo(z.x + u - k * dir, z.y + c - k); ctx.lineTo(z.x + u, z.y + c); ctx.lineTo(z.x + u - k * dir, z.y + c + k); }
+          else { ctx.moveTo(z.x + c - k, z.y + u - k * dir); ctx.lineTo(z.x + c, z.y + u); ctx.lineTo(z.x + c + k, z.y + u - k * dir); }
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = 'rgba(120,84,48,0.42)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(95,64,34,0.45)'; ctx.lineWidth = 3; ctx.stroke();
+        ctx.clip();
+        ctx.fillStyle = 'rgba(80,52,26,0.35)';
+        for (let i = 0; i < z.w * z.h / 9000; i++) {
+          const px = z.x + ((i * 97) % z.w), py = z.y + ((i * 61 + (i * i) % 37) % z.h), rr = 8 + (i * 13) % 14;
+          ctx.beginPath(); ctx.ellipse(px, py, rr, rr * 0.6, 0, 0, TAU); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+  function drawHill() {
+    const tm = world.team;
+    if (!tm) return;
+    const h = tm.hill, col = tm.holder >= 0 ? TEAMS[tm.holder].main : '#ffffff';
+    ctx.save();
+    ctx.fillStyle = col; ctx.globalAlpha = 0.14 + 0.05 * Math.sin(time * 3);
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 0.8; ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.setLineDash([22, 14]); ctx.lineDashOffset = -time * 30;
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    // Capture progress toward the next point.
+    for (const k of [0, 1]) if (tm.cap[k] > 0) {
+      ctx.strokeStyle = TEAMS[k].main; ctx.globalAlpha = 0.95; ctx.lineWidth = 10; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(h.x, h.y, h.r + 14 + k * 14, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, tm.cap[k] / C.HILL_TIME)); ctx.stroke();
+    }
+    ctx.restore();
+    Gfx.text(ctx, 'HILL', h.x, h.y + 6, { size: 22, color: 'rgba(255,255,255,0.85)', stroke: 'rgba(0,0,0,0.25)', width: 4 });
+  }
+  function drawWalls(vis) {
+    const m = world.map;
+    if (!m) return;
+    for (const b of m.walls) if (vis(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h))) { ctx.fillStyle = 'rgba(20,24,34,0.22)'; Gfx.roundRect(ctx, b.x + 7, b.y + 10, b.w, b.h, 8); ctx.fill(); }
+    for (const b of m.walls) {
+      if (!vis(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h))) continue;
+      // A raised block: darker front face, lit top.
+      ctx.fillStyle = '#5b6274'; Gfx.roundRect(ctx, b.x, b.y + 6, b.w, b.h, 8); ctx.fill();
+      const g = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
+      g.addColorStop(0, '#a4adbf'); g.addColorStop(1, '#7c859a');
+      ctx.fillStyle = g; Gfx.roundRect(ctx, b.x, b.y, b.w, b.h, 8); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; Gfx.roundRect(ctx, b.x + 3, b.y + 3, b.w - 6, b.h - 6, 6); ctx.stroke();
+      ctx.strokeStyle = '#4a5060'; ctx.lineWidth = 2.5; Gfx.roundRect(ctx, b.x, b.y, b.w, b.h, 8); ctx.stroke();
+    }
+  }
+  function drawBushes(vis) {
+    const m = world.map;
+    if (!m) return;
+    const mine = me && me.alive ? C.inBush(world, me.x, me.y) : null;
+    for (const b of m.bushes) {
+      if (!vis(b.x, b.y, b.r + 40)) continue;
+      ctx.save();
+      ctx.globalAlpha = b === mine ? 0.3 : 0.96;
+      Gfx.shadow(ctx, b.x + 6, b.y + 10, b.r * 1.05, b.r * 0.8, 0.22);
+      for (const c of clumpOf(b)) { const sw = Math.sin(time * 1.6 + c.ph) * 2.5; ctx.fillStyle = '#2f8a46'; ctx.beginPath(); ctx.arc(b.x + c.x + sw, b.y + c.y + 4, c.r, 0, TAU); ctx.fill(); }
+      for (const c of clumpOf(b)) {
+        const sw = Math.sin(time * 1.6 + c.ph) * 2.5, x = b.x + c.x + sw, y = b.y + c.y;
+        const g = ctx.createRadialGradient(x - c.r * 0.35, y - c.r * 0.4, 2, x, y, c.r);
+        g.addColorStop(0, '#7fd66b'); g.addColorStop(1, '#3fa553');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, c.r * 0.92, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
 
   function draw() {
     const off = shake.offset(7);
@@ -397,11 +561,14 @@
     const z = cam.z, hw = W / 2 / z, hh = H / 2 / z;
     ctx.save();
     ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-cam.x, -cam.y);
+    const ww = world.w || AW, wh = world.h || AH, grid = gridFor(world.map && world.map.look);
     const x0 = Math.max(0, Math.floor((cam.x - hw) / 80) * 80), y0 = Math.max(0, Math.floor((cam.y - hh) / 80) * 80);
-    for (let x = x0; x < Math.min(AW, cam.x + hw + 80); x += 80) for (let y = y0; y < Math.min(AH, cam.y + hh + 80); y += 80) grid.draw(ctx, x, y);
-    // The middle, where the big shapes gather.
-    ctx.fillStyle = 'rgba(176,124,255,0.07)'; ctx.fillRect(AW / 2 - MID_W, AH / 2 - MID_H, MID_W * 2, MID_H * 2);
+    for (let x = x0; x < Math.min(ww, cam.x + hw + 80); x += 80) for (let y = y0; y < Math.min(wh, cam.y + hh + 80); y += 80) grid.draw(ctx, x, y);
     const vis = (x, y, m) => Math.abs(x - cam.x) < hw + m && Math.abs(y - cam.y) < hh + m;
+    // The middle, where the big shapes gather (a team round has the hill there instead).
+    if (!world.team) { ctx.fillStyle = 'rgba(176,124,255,0.07)'; ctx.fillRect(ww / 2 - world.midW, wh / 2 - world.midH, world.midW * 2, world.midH * 2); }
+    drawGround(vis);
+    drawHill();
     for (const s of world.shapes) {
       if (!vis(s.x, s.y, 60)) continue;
       Gfx.shadow(ctx, s.x + 2, s.y + 4, s.r, s.r * 0.6, 0.2);
@@ -423,10 +590,12 @@
       ctx.fillStyle = Gfx.shade(s.color, -0.3); ctx.beginPath(); ctx.arc(s.x, s.y + 1.5, s.r, 0, TAU); ctx.fill();
       ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
     }
-    for (const t of world.tanks) if (t.alive && vis(t.x, t.y, 80)) drawTank(t);
+    drawWalls(vis);
+    for (const t of world.tanks) if (t.alive && vis(t.x, t.y, 80) && !(me && C.hiddenFrom(world, t, me))) drawTank(t);
+    drawBushes(vis);
     fx.draw(ctx);
     floats.draw(ctx);
-    ctx.strokeStyle = 'rgba(40,50,70,0.5)'; ctx.lineWidth = 6; ctx.strokeRect(0, 0, AW, AH);
+    ctx.strokeStyle = 'rgba(40,50,70,0.5)'; ctx.lineWidth = 6; ctx.strokeRect(0, 0, ww, wh);
     ctx.restore();
     ctx.restore();
     if (state === 'menu' || !me) return;
@@ -454,15 +623,24 @@
     Gfx.bar(ctx, W / 2 - 160, H - 38, 320, 10, (me.xp - prev) / (need - prev), '#ffd23f');
     Gfx.text(ctx, `Level ${me.level} ${T(me).name} · ${Math.floor(me.xp).toLocaleString()} xp`, W / 2, H - 20, { size: 12, stroke: null });
     // Minimap.
-    const mw = 150, mh = mw * AH / AW, mx = W - mw - 12, my = H - mh - 12, k = mw / AW;
+    const ww = world.w || AW, wh = world.h || AH;
+    const mw = 150, mh = mw * wh / ww, mx = W - mw - 12, my = H - mh - 12, k = mw / ww;
     Gfx.card(ctx, mx - 4, my - 4, mw + 8, mh + 8);
-    ctx.fillStyle = 'rgba(176,124,255,0.2)'; ctx.fillRect(mx + (AW / 2 - MID_W) * k, my + (AH / 2 - MID_H) * k, MID_W * 2 * k, MID_H * 2 * k);
-    for (const t of world.tanks) { if (!t.alive) continue; ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(mx + t.x * k, my + t.y * k, t === me ? 3.5 : 2.5, 0, TAU); ctx.fill(); }
-    // Leaderboard.
-    const top = [...world.tanks].filter(t => t.alive).sort((a, b) => b.xp - a.xp).slice(0, 5);
-    Gfx.card(ctx, W - 182, 10, 170, 22 + top.length * 17);
-    Gfx.text(ctx, 'Top tanks', W - 97, 21, { size: 11, stroke: null, color: '#cfd8dc' });
-    top.forEach((t, i) => Gfx.text(ctx, `${i + 1}. ${t.name}  ${Math.floor(t.xp).toLocaleString()}`, W - 172, 38 + i * 17, { size: 11, align: 'left', stroke: null, color: t === me ? '#ffd23f' : t.color }));
+    if (world.team) { const h = world.team.hill; ctx.fillStyle = world.team.holder >= 0 ? TEAMS[world.team.holder].main : 'rgba(255,255,255,0.35)'; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(mx + h.x * k, my + h.y * k, h.r * k, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+    else { ctx.fillStyle = 'rgba(176,124,255,0.2)'; ctx.fillRect(mx + (ww / 2 - world.midW) * k, my + (wh / 2 - world.midH) * k, world.midW * 2 * k, world.midH * 2 * k); }
+    if (world.map) {
+      ctx.fillStyle = 'rgba(70,170,90,0.45)'; for (const b of world.map.bushes) { ctx.beginPath(); ctx.arc(mx + b.x * k, my + b.y * k, b.r * k, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = 'rgba(200,210,225,0.85)'; for (const b of world.map.walls) ctx.fillRect(mx + b.x * k, my + b.y * k, Math.max(1.5, b.w * k), Math.max(1.5, b.h * k));
+    }
+    for (const t of world.tanks) { if (!t.alive || C.hiddenFrom(world, t, me)) continue; ctx.fillStyle = t.team !== undefined ? TEAMS[t.team].main : t.color; ctx.beginPath(); ctx.arc(mx + t.x * k, my + t.y * k, t === me ? 3.5 : 2.5, 0, TAU); ctx.fill(); if (t === me) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); } }
+    if (world.team) drawTeamBoard();
+    else {
+      // Leaderboard.
+      const top = [...world.tanks].filter(t => t.alive).sort((a, b) => b.xp - a.xp).slice(0, 5);
+      Gfx.card(ctx, W - 182, 10, 170, 22 + top.length * 17);
+      Gfx.text(ctx, 'Top tanks', W - 97, 21, { size: 11, stroke: null, color: '#cfd8dc' });
+      top.forEach((t, i) => Gfx.text(ctx, `${i + 1}. ${t.name}  ${Math.floor(t.xp).toLocaleString()}`, W - 172, 38 + i * 17, { size: 11, align: 'left', stroke: null, color: t === me ? '#ffd23f' : t.color }));
+    }
     if (netMode === 'live' && rival) {
       Gfx.card(ctx, W / 2 - 150, 10, 300, 40);
       Gfx.text(ctx, `You ${kills}  –  ${rival.kills} ${rival.name}`, W / 2, 25, { size: 15, stroke: null, color: '#fff' });
@@ -472,7 +650,7 @@
     Gfx.text(ctx, `${aimMode === 'auto' ? 'Auto-aim' : 'Mouse aim'} (Q)${autoFire || aimMode === 'mouse' ? '' : ' · auto-fire off (E)'}`, 14, 20, { size: 11, align: 'left', color: '#2b2f3a', stroke: 'rgba(255,255,255,0.6)', width: 3 });
     // Turret choice.
     if (picking) {
-      const n = picking.length, w = 150, x = W / 2 - (n * (w + 10) - 10) / 2, y = netMode === 'pub' ? 82 : 60;
+      const n = picking.length, w = 150, x = W / 2 - (n * (w + 10) - 10) / 2, y = world.team ? 104 : netMode === 'pub' ? 82 : 60;
       Gfx.text(ctx, `Level ${me.level}: pick a new turret (keys 1-${n})`, W / 2, y - 14, { size: 16 });
       picking.forEach((id, i) => {
         const t = TURRETS[id], bx = x + i * (w + 10);
@@ -480,11 +658,11 @@
         // A little preview.
         ctx.save(); ctx.translate(bx + w / 2, y + 48); ctx.rotate(-0.5);
         for (const [ao, side, len, wid] of t.barrels) { ctx.save(); ctx.rotate(ao); ctx.fillStyle = '#8d94a1'; ctx.fillRect(0, side * 0.8 - wid * 0.4, len * 0.8, wid * 0.8); ctx.restore(); }
-        ctx.fillStyle = '#4f8cff'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
+        ctx.fillStyle = me.color; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
         ctx.restore();
         Gfx.text(ctx, `${i + 1}. ${t.name}`, bx + w / 2, y + 88, { size: 13, stroke: null });
         Gfx.text(ctx, t.desc, bx + w / 2, y + 106, { size: 10, stroke: null, color: '#9aa3b5' });
-        hits.push({ x: bx, y, w, h: 120, fn: () => { me.turret = id; picking = null; Arcade.flag('tankfield-turret'); } });
+        hits.push({ x: bx, y, w, h: 120, fn: () => { C.setTurret(world, me, id); picking = null; Arcade.flag('tankfield-turret'); } });
       });
     }
     if (netMode === 'pub' && pub) drawPubHud();
@@ -492,8 +670,9 @@
     if (bannerT > 0) {
       const al = Math.min(1, bannerT / 0.6, (4 - bannerT) / 0.3);
       ctx.save(); ctx.globalAlpha = al;
-      Gfx.text(ctx, banner?.text || '', W / 2, H / 2 - 110, { size: 34, color: '#ffd23f', width: 6 });
-      Gfx.text(ctx, banner?.sub || '', W / 2, H / 2 - 78, { size: 14, color: '#fff', width: 4 });
+      const by = picking ? H - 140 : H / 2 - 110;   // clear of the turret picker
+      Gfx.text(ctx, banner?.text || '', W / 2, by, { size: 34, color: '#ffd23f', width: 6 });
+      Gfx.text(ctx, banner?.sub || '', W / 2, by + 32, { size: 14, color: '#fff', width: 4 });
       ctx.restore();
     }
   }
@@ -516,6 +695,171 @@
     else { fx.update(dt); floats.update(dt); shake.update(dt); }
     draw();
     requestAnimationFrame(frame);
+  }
+
+  // ---------- Team battle (offline, bots fill the seats) ----------
+  // You are always Blue (team 0, starting on the left). Everyone starts at level 10 so the round
+  // opens with a turret pick; destroyed tanks come back at their base after a few seconds with
+  // everything they'd earned. Rules (scoring, the hill, friendly fire, respawns) are in core.js.
+
+  const TEAMS = [
+    { name: 'Blue', main: '#3d8bff', shades: ['#4f8cff', '#2f6fe0', '#5aa6ff', '#3a7bd5'] },
+    { name: 'Red', main: '#ff4d5e', shades: ['#ff5a5f', '#e0404f', '#ff7a6b', '#d94a3a'] },
+  ];
+  const TEAM_RULES = { 2: { goal: 20, time: 300 }, 4: { goal: 35, time: 360 } };
+  const TEAM_SHAPES = 60, TEAM_START_XP = xpFor(9);
+  const nextMap = () => C.MAP_IDS[(Arcade.load('tank:rot', 0) | 0) % C.MAP_IDS.length];
+
+  function startTeam(size, mapId) {
+    leavePub();
+    live.leave();
+    netMode = null; rival = null; mode = 'team';
+    size = size === 2 ? 2 : 4;
+    const map = C.MAPS[mapId] || C.MAPS[nextMap()];
+    // The rotation moves on past whatever was just played.
+    Arcade.save('tank:rot', (C.MAP_IDS.indexOf(map.id) + 1) % C.MAP_IDS.length);
+    teamCfg = { size, mapId: map.id };
+    world = newWorld(TEAM_SHAPES, map);
+    const rules = TEAM_RULES[size];
+    C.setupTeams(world, rules);
+    fx.clear();
+    me = C.makeTank(world, { name: 'You', color: '#4f8cff', bot: false });
+    world.tanks.push(me);
+    C.setTeam(world, me, 0);
+    const names = [...NAMES].sort(() => Math.random() - 0.5);
+    let n = 0;
+    for (const k of [0, 1]) for (let i = k === 0 ? 1 : 0; i < size; i++) {
+      const b = C.makeTank(world, { name: names[n++ % names.length], color: TEAMS[k].shades[i % 4], bot: true });
+      world.tanks.push(b);
+      C.setTeam(world, b, k, i);
+    }
+    for (const t of world.tanks) { C.gainXp(world, t, TEAM_START_XP); C.teamRespawn(world, t); }
+    // The level 10 turret pick shows straight away.
+    const pick = world.events.find(e => e.type === 'turretPick' && e.t === me);
+    world.events.length = 0;
+    picking = pick ? pick.options : null;
+    kills = 0; time = 0; teamEndT = 0; teamRespawnT = 0;
+    boss = null; bannerT = 0; world.truce = null;
+    cam.x = me.x; cam.y = me.y; cam.z = viewZoom();
+    showBanner(`${size}v${size} · ${map.name.toUpperCase()}`, `First to ${rules.goal}: destroy Red tanks and hold the hill.`);
+    Arcade.tone({ freq: 392, to: 784, dur: 0.3, type: 'triangle', vol: 0.05 });
+    state = 'play';
+    ui.hide();
+    updateHud();
+  }
+
+  function teamPop(e) {
+    if (mode !== 'team') return;
+    const mine = e.team === me.team;
+    if (e.why === 'hill') {
+      const h = world.team.hill;
+      floats.add(`+1 ${TEAMS[e.team].name} (hill)`, h.x, h.y - 20, { color: TEAMS[e.team].main, size: 18 });
+      Arcade.tone({ freq: mine ? 784 : 262, dur: 0.12, type: 'triangle', vol: 0.04 });
+    }
+    const tm = world.team, left = tm.goal - tm.score[e.team];
+    if (left === 5 && tm.winner === null) showBanner(`${TEAMS[e.team].name.toUpperCase()} NEEDS 5`, mine ? 'Close it out!' : 'Hold them off!');
+  }
+
+  function teamResultBanner(k) {
+    const won = k === me.team;
+    showBanner(k === -1 ? 'DRAW' : `${TEAMS[k].name.toUpperCase()} WINS`, k === -1 ? 'Time ran out with the scores level.' : won ? 'Victory!' : 'Defeat.');
+    if (won) { Arcade.tone({ freq: 523, to: 1568, dur: 0.6, type: 'triangle', vol: 0.06 }); shake.add(0.4); }
+    else Arcade.tone({ freq: 300, to: 120, dur: 0.6, type: 'sawtooth', vol: 0.05 });
+  }
+
+  // Top middle: the score, the clock and who's on the hill. Top right: both teams' kills.
+  function drawTeamBoard() {
+    const tm = world.team, cx = W / 2;
+    Gfx.card(ctx, cx - 170, 8, 340, 70);
+    for (const k of [0, 1]) {
+      const x = cx + (k ? 60 : -60), col = TEAMS[k].main;
+      Gfx.text(ctx, `${tm.score[k]}`, x, 34, { size: 26, color: col, stroke: 'rgba(0,0,0,0.4)', width: 4 });
+      Gfx.bar(ctx, k ? cx + 14 : cx - 154, 48, 140, 7, tm.score[k] / tm.goal, col);
+    }
+    const tl = Math.max(0, tm.timeLeft);
+    Gfx.text(ctx, `${Math.floor(tl / 60)}:${String(Math.floor(tl % 60)).padStart(2, '0')}`, cx, 28, { size: 13, stroke: null, color: tl < 30 ? '#ffd23f' : '#fff' });
+    Gfx.text(ctx, `to ${tm.goal}`, cx, 43, { size: 10, stroke: null, color: '#9aa3b5' });
+    const hold = tm.inHill[0] && tm.inHill[1] ? 'Hill contested' : tm.holder >= 0 ? `${TEAMS[tm.holder].name} holds the hill` : 'Hill open';
+    Gfx.text(ctx, hold, cx, 67, { size: 11, stroke: null, color: tm.holder >= 0 && !(tm.inHill[0] && tm.inHill[1]) ? TEAMS[tm.holder].main : '#fff' });
+    // Rosters.
+    const rows = [0, 1].map(k => world.tanks.filter(t => t.team === k));
+    const h = 22 + (rows[0].length + rows[1].length) * 14 + 6;
+    Gfx.card(ctx, W - 182, 10, 170, h);
+    Gfx.text(ctx, 'Kills · deaths', W - 97, 21, { size: 11, stroke: null, color: '#cfd8dc' });
+    let y = 36;
+    for (const k of [0, 1]) { for (const t of rows[k]) {
+      Gfx.text(ctx, `${t === me ? 'You' : t.name}${t.alive ? '' : ' ✕'}`, W - 172, y, { size: 11, align: 'left', stroke: null, color: t === me ? '#ffd23f' : TEAMS[k].main });
+      Gfx.text(ctx, `${t.kills || 0} · ${t.deaths || 0}`, W - 20, y, { size: 11, align: 'right', stroke: null, color: '#cfd8dc' });
+      y += 14;
+    } y += 6; }
+    if (!me.alive) Gfx.text(ctx, `Back at base in ${Math.ceil(teamRespawnT)}…`, W / 2, H / 2 - 40, { size: 22 });
+  }
+
+  // The round's over: results, then a vote on the next arena (the rotation's pick plus two
+  // others). The bots vote too; no vote in 15 s goes to the rotation's pick.
+  let voteTimer = null;
+  function endTeam() {
+    if (state !== 'play' || mode !== 'team') return;
+    state = 'over';
+    picking = null;
+    const tm = world.team, k = tm.winner, won = k === me.team;
+    Arcade.countPlay();
+    if (won) { Arcade.flag('tankfield-team-win'); if (teamCfg.size === 4) Arcade.flag('tankfield-team-4v4'); }
+    if (kills >= 5) Arcade.flag('tankfield-five');
+    const all = world.tanks.filter(t => t.team !== undefined);
+    const mvp = all.reduce((a, b) => ((b.kills || 0) - (b.deaths || 0) * 0.5 > (a.kills || 0) - (a.deaths || 0) * 0.5 ? b : a), all[0]);
+    const cur = teamCfg.mapId, rot = nextMap();
+    const others = C.MAP_IDS.filter(id => id !== rot && id !== cur).sort(() => Math.random() - 0.5);
+    const choices = [rot, ...others.slice(0, 2)];
+    const esc = s => Online.escape(String(s));
+    const voters = all.length;
+    const btn = (id, i) => `<button class="btn ${i ? 'secondary' : ''}" type="button" data-map="${id}" style="flex-direction:column;align-items:flex-start;text-align:left">
+      <span><b>${C.MAPS[id].name}</b>${i ? '' : ' · next up'} <span data-votes="${id}"></span></span><span style="font-size:12px;opacity:.8;font-weight:400">${C.MAPS[id].desc}</span></button>`;
+    ui.show({
+      title: k === -1 ? "It's a draw" : won ? 'Victory! 🛡️' : `${TEAMS[k].name} wins`,
+      html: `<p class="big" style="color:${TEAMS[0].main}">${tm.score[0]} <span style="color:#cfd8dc">–</span> <span style="color:${TEAMS[1].main}">${tm.score[1]}</span></p>
+        <p>${teamCfg.size}v${teamCfg.size} on ${C.MAPS[cur].name} · you: ${me.kills || 0} kill${me.kills === 1 ? '' : 's'}, ${me.deaths || 0} death${me.deaths === 1 ? '' : 's'} · MVP: ${mvp === me ? 'you!' : esc(mvp.name)}</p>
+        <p class="za-label" style="margin-top:10px">Vote for the next arena <span data-vote-clock></span></p>
+        <div class="menu">${choices.map(btn).join('')}</div>
+        <div class="menu"><div class="row"><button class="btn secondary" type="button" data-size>Switch to ${teamCfg.size === 4 ? '2v2' : '4v4'}</button><button class="btn secondary" type="button" data-leave>Menu</button></div></div>`,
+      button: null,
+      onRender: p => {
+        let left = 15, done = false;
+        const clock = p.querySelector('[data-vote-clock]');
+        const tick = () => { if (clock.isConnected) clock.textContent = `· ${left}s`; };
+        const cast = mine => {
+          if (done) return;
+          done = true;
+          clearInterval(voteTimer);
+          // Everyone else votes: mostly for the rotation's pick, some for the others.
+          const votes = Object.fromEntries(choices.map(id => [id, 0]));
+          if (mine) votes[mine]++;
+          for (let i = 0; i < voters - (mine ? 1 : 0); i++) { const r = Math.random(); votes[r < 0.45 ? choices[0] : r < 0.75 ? choices[1] : choices[2]]++; }
+          // Ties go to your vote, then to the rotation.
+          const win = choices.reduce((a, b) => votes[b] > votes[a] || (votes[b] === votes[a] && b === mine) ? b : a, choices[0]);
+          for (const id of choices) { const el = p.querySelector(`[data-votes="${id}"]`); if (el) el.textContent = `· ${votes[id]} vote${votes[id] === 1 ? '' : 's'}${id === win ? ' ✔' : ''}`; }
+          p.querySelectorAll('[data-map]').forEach(b => { b.disabled = true; });
+          if (clock) clock.textContent = `· ${C.MAPS[win].name} wins`;
+          Arcade.tone({ freq: 660, to: 990, dur: 0.15, type: 'triangle', vol: 0.04 });
+          voteTimer = setTimeout(() => { if (state === 'over' && mode === 'team') startTeam(teamCfg.size, win); }, 1600);
+        };
+        tick();
+        clearInterval(voteTimer);
+        voteTimer = setInterval(() => { left--; tick(); if (left <= 0) cast(null); }, 1000);
+        p.querySelectorAll('[data-map]').forEach(b => b.addEventListener('click', () => cast(b.dataset.map)));
+        p.querySelector('[data-size]').addEventListener('click', () => { done = true; clearInterval(voteTimer); clearTimeout(voteTimer); startTeam(teamCfg.size === 4 ? 2 : 4, choices[0]); });
+        p.querySelector('[data-leave]').addEventListener('click', () => { done = true; clearInterval(voteTimer); clearTimeout(voteTimer); showMenu(); });
+      },
+    });
+  }
+
+  function teamPause() {
+    state = 'paused';
+    const tm = world.team;
+    ui.show({ title: 'Paused', html: `<p>${teamCfg.size}v${teamCfg.size} on ${world.map.name} · Blue ${tm.score[0]} – ${tm.score[1]} Red</p>
+      <div class="menu"><button class="btn secondary" type="button" data-quit>Leave the battle</button></div>`,
+    button: 'Resume', onAction: () => { state = 'play'; ui.hide(); },
+    onRender: p => p.querySelector('[data-quit]').addEventListener('click', showMenu) });
   }
 
   // ---------- Live 1v1 (live.js) ----------
@@ -544,23 +888,28 @@
     onCancel: msg => { liveError = msg ? Online.escape(msg) : ''; showMenu(); },
   });
 
+  // The host picks the arena (the next in the 1v1 rotation) and sends it with 'start'; a host on
+  // an older version sends no map, which means the classic open field.
+  let liveMapK = Math.floor(Math.random() * 99);
   function hostStart() {
-    live.send('start', {});
-    startLive();
+    const map = C.MAP_IDS[liveMapK++ % C.MAP_IDS.length];
+    live.send('start', { map });
+    startLive(map);
   }
 
-  function startLive() {
-    netMode = 'live';
+  function startLive(mapId) {
+    netMode = 'live'; mode = 'ffa'; teamCfg = null;
+    const map = C.MAPS[mapId] || null, shapes = map ? 80 : SHAPES;
     // The host makes the shapes; the guest waits for its first snapshot.
-    world = newWorld(live.host ? SHAPES : 0);
-    world.shapeTarget = SHAPES;
+    world = newWorld(live.host ? shapes : 0, map);
+    world.shapeTarget = shapes;
     fx.clear(); goneShapes = new Set();
     me = C.makeTank(world, { name: 'You', color: '#4f8cff', bot: false });
     rival = C.makeTank(world, { name: live.them, color: '#ff5a5f', bot: false });
     rival.remote = true; rival.net = null; rival.kills = 0; rival.deaths = 0;
     world.tanks.push(me, rival);
     // Opposite sides of the arena.
-    const left = { x: AW * 0.2, y: AH / 2 }, right = { x: AW * 0.8, y: AH / 2 };
+    const left = map ? { ...map.bases[0] } : { x: AW * 0.2, y: AH / 2 }, right = map ? { ...map.bases[1] } : { x: AW * 0.8, y: AH / 2 };
     Object.assign(me, live.host ? left : right);
     Object.assign(rival, live.host ? right : left);
     me.a = live.host ? 0 : Math.PI;
@@ -570,6 +919,7 @@
     liveShots = []; liveHits = []; sendT = 0; flushT = 0; snapT = 0;
     cam.x = me.x; cam.y = me.y;
     floats.add(`1v1 vs ${rival.name} · first to ${LIVE_KILLS}`, me.x, me.y - 60, { color: '#fff', size: 18 });
+    if (map) showBanner(map.name.toUpperCase(), map.desc);
     state = 'play';
     ui.hide();
     updateHud();
@@ -588,9 +938,9 @@
       const k = SHAPE_KINDS[ki];
       if (!k || goneShapes.has(id) || !isFinite(x) || !isFinite(y)) continue;
       let sh = byId.get(id);
-      if (!sh) { sh = C.makeShape(world, k, clamp(x, 0, AW), clamp(y, 0, AH), id); sh.hp = clamp(+hp || k.hp, 1, k.hp); }
+      if (!sh) { sh = C.makeShape(world, k, clamp(x, 0, world.w), clamp(y, 0, world.h), id); sh.hp = clamp(+hp || k.hp, 1, k.hp); }
       else sh.hp = Math.min(sh.hp, clamp(+hp || k.hp, 1, k.hp));
-      sh.tx = clamp(x, 0, AW); sh.ty = clamp(y, 0, AH);
+      sh.tx = clamp(x, 0, world.w); sh.ty = clamp(y, 0, world.h);
       next.push(sh);
     }
     world.shapes = next;
@@ -600,7 +950,7 @@
 
   function onLive(name, d) {
     if (name === 'hello') { if (rival) rival.name = live.them; return; }
-    if (name === 'start' && !live.host) return startLive();
+    if (name === 'start' && !live.host) return startLive(d && d.map);
     if (!rival || state !== 'play' || netMode !== 'live') return;
     if (name === 'shapes') { if (!live.host) applyShapes(d); return; }
     if (name === 'f') {
@@ -608,7 +958,8 @@
       for (const v of (Array.isArray(d?.s) ? d.s : []).slice(0, 40)) {
         const [x, y, vx, vy, r, dmg, life, pierce] = v.map(Number);
         if (![x, y, vx, vy].every(isFinite)) continue;
-        world.shots.push({ x, y, vx, vy, r: clamp(r, 1, 12), dmg: clamp(dmg, 0, 80), life: clamp(life, 0, 3), owner: rival, pierce: clamp(pierce | 0, 1, 3), color: rival.color });
+        world.shots.push({ x, y, vx, vy, r: clamp(r, 1, 12), dmg: clamp(dmg, 0, 80), life: clamp(life, 0, 3), owner: rival, pierce: clamp(pierce | 0, 1, 3), hits: pierce > 1 ? [] : null, color: rival.color });
+        rival.revealUntil = world.time + 1.2;   // firing gives them away in a bush
       }
       for (const [id, n] of (Array.isArray(d?.h) ? d.h : []).slice(0, 60)) {
         const sh = world.shapes.find(x => x.id === id);
@@ -658,8 +1009,9 @@
     // Back with everything you'd earned, as far from them as the arena allows, shielded for a moment.
     me.alive = true; me.vx = me.vy = 0;
     me.max = maxHp(me); me.hp = me.max;
-    me.x = rival.x < AW / 2 ? AW - 200 : 200;
-    me.y = clamp(AH - rival.y, 200, AH - 200);
+    me.x = rival.x < world.w / 2 ? world.w - 200 : 200;
+    me.y = clamp(world.h - rival.y, 200, world.h - 200);
+    if (world.map && C.pointBlocked(world, me.x, me.y, radius(me) + 6)) Object.assign(me, world.map.bases[rival.x < world.w / 2 ? 1 : 0]);
     me.shield = 3;
   }
 
@@ -686,7 +1038,7 @@
     rival.alive = !!st.al && (st.d | 0) >= rival.deaths;
     if ((!wasAlive && rival.alive) || Math.hypot(tx - rival.x, ty - rival.y) > 200) { rival.x = tx; rival.y = ty; }
     else { rival.x = Gfx.approach(rival.x, tx, 14, dt); rival.y = Gfx.approach(rival.y, ty, 14, dt); }
-    rival.x = clamp(rival.x, 0, AW); rival.y = clamp(rival.y, 0, AH);
+    rival.x = clamp(rival.x, 0, world.w); rival.y = clamp(rival.y, 0, world.h);
     rival.vx = st.vx; rival.vy = st.vy;
     rival.a += angDiff(+st.a || 0, rival.a) * Math.min(1, dt * 20);
     rival.level = clamp(st.l | 0, 1, 45);
@@ -810,7 +1162,7 @@
   function register(t, nid) { t.nid = nid; pub.byNid.set(nid, t); }
 
   function startPub(lobby) {
-    netMode = 'pub'; rival = null; boss = null; bannerT = 0;
+    netMode = 'pub'; rival = null; boss = null; bannerT = 0; mode = 'ffa'; teamCfg = null;
     world = newWorld(lobby.isAuthority ? SHAPES : 0);
     world.shapeTarget = SHAPES;
     fx.clear(); goneShapes = new Set();
@@ -822,6 +1174,7 @@
     world.tanks.push(me);
     register(me, 'p' + lobby.slot);
     me.shield = 5; me.deaths = 0;
+    C.giveGrace(world, me);
     for (const [slot, name] of lobby.names) if (slot !== lobby.slot) addPeer(slot, name);
     if (lobby.isAuthority) for (let i = 0; i < PUB_RIVALS; i++) addPubBot(i);
     kills = 0; time = 0; picking = null;
@@ -1017,6 +1370,7 @@
     C.place(world, me);
     C.gainXp(world, me, keep);
     me.hp = me.max; me.shield = 5;
+    C.giveGrace(world, me);
     cam.x = me.x; cam.y = me.y;
   }
 
@@ -1028,7 +1382,7 @@
         if (!owner || !owner.remote) continue;
         const [x, y, vx, vy, r, dmg, life, pierce] = v.slice(1).map(Number);
         if (![x, y, vx, vy].every(isFinite)) continue;
-        world.shots.push({ x, y, vx, vy, r: clamp(r, 1, 14), dmg: clamp(dmg, 0, 100), life: clamp(life, 0, 3), owner, pierce: clamp(pierce | 0, 1, 3), color: owner.color });
+        world.shots.push({ x, y, vx, vy, r: clamp(r, 1, 14), dmg: clamp(dmg, 0, 130), life: clamp(life, 0, 3), owner, pierce: clamp(pierce | 0, 1, 3), hits: pierce > 1 ? [] : null, color: owner.color });
       }
       for (const [id, n] of (Array.isArray(d?.h) ? d.h : []).slice(0, 60)) {
         const sh = world.shapes.find(x => x.id === id);
@@ -1071,7 +1425,8 @@
     if (t.nid[0] === 'p') {
       const wasAlive = t.alive;
       t.alive = !!st.al && (st.d | 0) >= t.deaths;
-      if (!wasAlive && t.alive) { t.x = st.x; t.y = st.y; }
+      // Back from a respawn: the bots this browser runs give them the same grace a new tank gets.
+      if (!wasAlive && t.alive) { t.x = st.x; t.y = st.y; C.giveGrace(world, t); }
       t.level = clamp(st.l | 0, 1, 45);
       t.max = Math.max(1, st.m | 0); t.hp = clamp(st.h | 0, 0, t.max);
       if (TURRETS[st.u]) t.turret = st.u;
@@ -1150,21 +1505,25 @@
   const INTRO_HTML = `<p>Shoot shapes for experience, level up, and outgrow the rival tanks before they come for you. One life.</p>
         <ul style="text-align:left;font-size:14px"><li><b>WASD</b> or arrows to drive. <b>Auto-aim</b> fires at the nearest target by itself (<b>Q</b> switches to aiming and firing with the mouse; <b>E</b> turns auto-fire off).</li>
         <li>Each level gives a point: press <b>1-7</b> to upgrade Armor, Repair, Ram, Shot speed, Shot power, Reload or Engine.</li>
-        <li>At levels 10 and 20 you pick a new turret. Big purple shapes in the middle are worth the most.</li></ul>`;
+        <li>At levels 10 and 20 you pick a new turret. Big purple shapes in the middle are worth the most.</li>
+        <li>For your first 40 seconds bots can't touch you (or you them). After that, bots well above your level leave you alone unless you go after them.</li></ul>`;
   const attachOpts = {
-    ui, start, score: () => (me && netMode !== 'live' ? Math.floor(me.xp) : 0),
+    ui, start, score: () => (me && netMode !== 'live' && mode !== 'team' ? Math.floor(me.xp) : 0),
     intro: {
       title: '🛡️ Tankfield',
       get html() {
         const lobby = PublicLobby.enabled ? `<p class="za-label" style="margin-top:10px">Public lobby: drop into a shared arena with real players and bots. Sovereign raids every 7½ minutes; bring him down together.</p>
           <div class="menu"><button class="btn" type="button" data-pub>Join a public lobby <span data-pub-count></span></button></div><p class="error">${pubError}</p>` : '';
-        return `${INTRO_HTML}${lobby}${live.html(`Live 1v1 against a real player: same arena, no bots, first to ${LIVE_KILLS} kills`)}<p class="error" data-live-error>${liveError}</p>`;
+        const team = `<p class="za-label" style="margin-top:10px">Team battle vs bots: Blue vs Red, no friendly fire. Score by destroying enemies and holding the hill; first to the goal wins. Next up: ${C.MAPS[nextMap()].name}.</p>
+          <div class="menu"><div class="row"><button class="btn" type="button" data-team="2">Team 2v2</button><button class="btn" type="button" data-team="4">Team 4v4</button></div></div>`;
+        return `${INTRO_HTML}${team}${lobby}${live.html(`Live 1v1 against a real player: no bots, first to ${LIVE_KILLS} kills; each rematch moves to the next arena`)}<p class="error" data-live-error>${liveError}</p>`;
       },
       button: 'Roll out',
       onAction: start,
       onRender: p => {
         live.wire(p); liveError = ''; pubError = '';
         p.querySelector('[data-pub]')?.addEventListener('click', joinPub);
+        p.querySelectorAll('[data-team]').forEach(b => b.addEventListener('click', () => startTeam(+b.dataset.team)));
         const n = p.querySelector('[data-pub-count]');
         if (n) PublicLobby.count(ID).then(c => { if (c && n.isConnected) n.textContent = `· ${c} playing`; });
       },
@@ -1172,11 +1531,13 @@
   };
   function showMenu() {
     state = 'menu';
-    netMode = null;
+    netMode = null; mode = 'ffa'; teamCfg = null;
+    clearInterval(voteTimer); clearTimeout(voteTimer);
     rival = null;
     live.leave();
     leavePub();
     boss = null; world.truce = null;
+    if (world.map || world.team) world = newWorld(SHAPES);
     world.tanks = []; world.shots = []; world.pending = []; world.events.length = 0;
     Versus.attach(attachOpts);
   }
@@ -1186,6 +1547,6 @@
   Versus.attach(attachOpts);
   if (liveInvite) live.connect('public', liveInvite);
   // Console handle for testing (only with #dev in the address).
-  if (location.hash === '#dev') window.__tank = { get me() { return me; }, get boss() { return boss; }, get world() { return world; }, get pub() { return pub; }, spawnBoss, spawnRaid: () => spawnRaid() };
+  if (location.hash === '#dev') window.__tank = { get me() { return me; }, get boss() { return boss; }, get world() { return world; }, get pub() { return pub; }, spawnBoss, spawnRaid: () => spawnRaid(), startTeam, endTeam };
   requestAnimationFrame(frame);
 })();
