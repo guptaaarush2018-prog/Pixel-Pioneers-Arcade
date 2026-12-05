@@ -45,7 +45,7 @@ const Online = (() => {
     const KEY = 'auth', ACCOUNT = 'account', SYNC = 'sync';
     const PRIVATE = k => k === KEY || k === ACCOUNT || k === SYNC || k === 'board-sync' || k.startsWith('ghost:');
     let state = on ? Arcade.load(KEY, null) : null; // { uid, token, refresh, exp, email }
-    let pending = null, started = false, chain = Promise.resolve();
+    let pending = null, started = false, chain = Promise.resolve(), persisted = !!state;
 
     const MESSAGES = {
       EMAIL_EXISTS: 'That email already has an account. Log in instead.',
@@ -90,6 +90,7 @@ const Online = (() => {
         email: d.email || email,
       };
       Arcade.save(KEY, state);
+      persisted = Arcade.load(KEY, null)?.uid === state.uid;
     }
 
     // Tabs opened together mustn't each make their own guest account.
@@ -116,9 +117,25 @@ const Online = (() => {
       return state.token;
     }
 
+    // Another tab logged out or into a different account. This tab's sign-in is stale and its
+    // localStorage now belongs to someone else, so it must not write anything as the old account
+    // (it once overwrote a saved account's name and backup with a fresh guest's). Reload instead.
+    // Only when storage works: if the sign-in couldn't be stored, it would look switched forever.
+    const switched = () => persisted && !!state && Arcade.load(KEY, null)?.uid !== state.uid;
+    let reloading = false;
+    const reloadStale = () => {
+      if (reloading) return;
+      reloading = true;
+      location.reload();
+    };
+
     // A valid token, or null when accounts are off or the server can't be reached.
     function token() {
       if (!on) return Promise.resolve(null);
+      if (switched()) {
+        reloadStale();
+        return Promise.resolve(null);
+      }
       if (state?.token && Date.now() < state.exp) return Promise.resolve(state.token);
       return (pending ||= signIn().catch(() => null).finally(() => { pending = null; }));
     }
@@ -158,6 +175,7 @@ const Online = (() => {
 
     // Names are unique (names/<name> points at its owner), so nobody can take on someone else's.
     async function publishName() {
+      if (switched()) return;
       const p = Arcade.profile();
       const before = account().name;
       if (before === p.name) return;
@@ -254,7 +272,7 @@ const Online = (() => {
     }
 
     async function upload() {
-      if (!state?.email) return;
+      if (!state?.email || switched()) return;
       const t = Date.now();
       await raw('PATCH', `profiles/${state.uid}`, { save: snapshot(), saveT: t });
       Arcade.save(SYNC, t);
@@ -272,7 +290,12 @@ const Online = (() => {
 
     let uploadTimer = null;
     if (on) {
+      // storage only fires for changes made by other tabs.
+      window.addEventListener('storage', e => {
+        if ((e.key === null || e.key === 'ppa:' + KEY) && switched()) reloadStale();
+      });
       Arcade.onSave(key => {
+        if (switched()) return reloadStale();
         if (key === 'profile' && started) enqueue(publishName);
         if (!state?.email || PRIVATE(key)) return;
         clearTimeout(uploadTimer);
