@@ -3,7 +3,13 @@
 // rewards and toggles themes; never bypasses auth or scores.
 (() => {
   const CODES = {
-    'konami': () => { Arcade.addTickets?.(500); flash('KONAMI! +500 tickets'); },
+    // Pays once per player. The marker sits with the tickets, so it follows the account backup.
+    'konami': () => {
+      if (localStorage.getItem('ppa:cheat:konami')) return flash('KONAMI! Already claimed');
+      try { localStorage.setItem('ppa:cheat:konami', '1'); } catch { return; }
+      Arcade.addTickets?.(500);
+      flash('KONAMI! +500 tickets');
+    },
     'iddqd': () => { document.body.classList.toggle('godmode'); flash('IDDQD'); },
     'idkfa': () => { document.body.classList.toggle('allkeys'); flash('IDKFA'); },
     'matrix': () => { document.body.classList.toggle('matrix'); flash('MATRIX'); },
