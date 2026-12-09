@@ -22,6 +22,7 @@ Browser games for students, hosted on GitHub Pages. Plain HTML, CSS, and JavaScr
 | Grand Slam | Sports (arcade baseball: pitch selection, timed swings, fielding plays) | Online duel |
 | Skipstone | Sports (flick to skim a stone: release speed and angle are the throw, tap before touchdowns for perfect skips, lily pads and ducks) | Online duel |
 | Putt Planet | Sports (space mini golf: Moonbase Classic, Frost Nebula with ice, spinning blades, orbiting moons and moving cups, the Magma Belt with lava, repulsors, conveyors and switch gates, and a random nine-hole Asteroid Tour; star coins on every hole) | Online duel (on an Asteroid Tour) |
+| Helmet Havoc | Arcade (side-view crash duels: bonk the other driver's helmet; eight vehicles, six arenas, rising lava, paints and helmets bought with coins) | Live 1v1, two on one keyboard |
 | Light Trail | Arcade (trail duel, shrinking arena) | Live 1v1, two on one keyboard |
 | Quick Draw | Arcade (reaction standoff, outlaw ladder) | Live 1v1, two on one keyboard |
 | Buzz Bout | Trivia (700+ questions plus generated math, category draft, final wager, Streak and Daily 10; some questions from the [Open Trivia Database](https://opentdb.com), CC BY-SA 4.0) | Live 1v1, two on one device |

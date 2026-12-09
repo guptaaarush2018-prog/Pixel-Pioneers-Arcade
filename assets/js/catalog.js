@@ -251,6 +251,22 @@ window.CATALOG = [
     ],
   },
   {
+    id: 'helmet-havoc',
+    title: 'Helmet Havoc',
+    genre: 'Arcade',
+    desc: 'Crash-and-bonk car duels: flip, ram and scoop until you hit the other driver\'s helmet. Eight vehicles, six arenas, paints and helmets to unlock. Bots, two on one keyboard, or online.',
+    goals: [500, 1400, 2000],
+    online: 'live',
+    relay: 'helmethavoc',
+    extras: [
+      { id: 'helmet-havoc-win', title: 'Helmet Havoc: First Bonk', desc: 'Beat a bot.' },
+      { id: 'helmet-havoc-hard', title: 'Helmet Havoc: Hard Headed', desc: 'Beat the Hard bot.' },
+      { id: 'helmet-havoc-shutout', title: 'Helmet Havoc: Not a Scratch', desc: 'Win a match 5–0.' },
+      { id: 'helmet-havoc-collector', title: 'Helmet Havoc: Full Garage', desc: 'Own every vehicle.' },
+      { id: 'helmet-havoc-online-win', title: 'Helmet Havoc: Online Champion', desc: 'Win an online match.' },
+    ],
+  },
+  {
     id: 'light-trail',
     title: 'Light Trail',
     genre: 'Arcade',
