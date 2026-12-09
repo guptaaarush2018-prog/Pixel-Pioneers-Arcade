@@ -221,20 +221,21 @@ const GC_EXPANSION = (() => {
     moon: [88, 7], farside: [93, 21], shackle: [85, 15],
   };
 
-  // The one story behind them all: Director Voss's company, Meridian.
+  // The side quests: what Meridian, Director Voss's company, left behind in each place. They can be
+  // played before or after the main story ends.
   const THREAD = {
-    mirage: { intro: 'A text from Mara: "Meridian owns Strip Security. Sal Monte is their man here. Take the strip off him."', outro: 'Sal\'s books show where the take went every Friday: Meridian. Not any more.' },
+    mirage: { intro: 'A text from Mara: "Strip Security is on Meridian money. Sal Monte handles it. Take the strip off him."', outro: 'Sal\'s books show where the take went every Friday: Meridian. Not any more.' },
     frost: { intro: 'A text from Mara: "Chief Halvorsen\'s heavy cruisers are a Meridian gift. His gold is their winter reserve."', outro: 'Meridian\'s winter reserve is gone, and Halvorsen is suddenly very quiet.' },
-    neon: { intro: 'A text from Mara: "This is where Meridian keeps its records. Every debt, every bribe. Stay invisible."', outro: 'The Core is wiped. Meridian can no longer prove anyone owes them a thing.' },
+    neon: { intro: 'A text from Mara: "This is where Meridian keeps its records. Every debt, every bribe. Stay invisible."', outro: 'The Core is wiped. Nobody can prove anyone owes Meridian a thing.' },
     bayou: { intro: 'A text from Mara: "The sheriff takes Meridian money off the Riverboat Queen. Mama Odile knows the water."', outro: 'No more Friday envelopes. The sheriff has gone back to fishing.' },
     alpine: { intro: 'A text from Mara: "Meridian hides its savings in a numbered account up here. Be polite about it."', outro: 'Account 7731 was Meridian\'s nest egg. The banker has resigned, discreetly.' },
     cinder: { intro: 'A text from Mara: "Meridian owns the geothermal plant and the diamond lab under the volcano."', outro: 'Meridian\'s lasers are out of diamonds, and the crew has its wages.' },
     jade: { intro: 'A text from Mara: "Meridian ships through this harbor under a seal that isn\'t theirs. Find the real one."', outro: 'Without the true seal, not one Meridian crate clears the harbor.' },
     iron: { intro: 'A text from Mara: "The owner of Ironvale is a Meridian shareholder. His police are on their books."', outro: 'The town is paid, and Meridian has lost its foundry.' },
-    farside: { intro: 'Juno on the radio: "Voss ran here from Tranquility. The isotopes are the last thing paying Meridian\'s bills."', outro: 'Voss\'s isotopes are gone. Whatever branches are left have no money coming.' },
-    shackle: { intro: 'Juno on the radio: "Meridian bounces its orders off a dead relay near this crater. Imani can find it."', outro: 'The telescope found the relay, and Imani switched it off. Meridian\'s branches can\'t hear Voss any more.' },
+    farside: { intro: 'Juno on the radio: "Voss left a safe full of isotopes at Farside. That is Meridian money."', outro: 'Voss\'s isotopes are gone, and Drill Bay Nine eats again.' },
+    shackle: { intro: 'Juno on the radio: "Meridian still has a relay running near this crater. Help Imani and Imani will find it."', outro: 'The telescope found the relay, and Imani switched it off. Meridian\'s branches can\'t hear head office any more.' },
   };
-  const FINALE = 'Every branch is closed and Tranquility is yours. Director Voss steps off the last shuttle into a crowd of reporters, waving a ledger nobody wants to pay. Vinnie raises a coffee: "Meridian\'s done, King. All because you stole a sedan."';
+  const FINALE = 'The Herald prints every page. Director Voss is arrested on the steps of Vinnie\'s Diner, still offering to buy the ledger. Vinnie raises a coffee: "Meridian\'s done, King. All because you stole a sedan."';
 
   return { CARS, PLACES, MAP, TWIST_TEXT, THREAD, FINALE };
 })();

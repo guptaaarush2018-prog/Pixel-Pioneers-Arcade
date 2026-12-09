@@ -462,6 +462,13 @@ class Bot {
       return this.go(tg.x, tg.y, { stop: true, slowEnd: true });
     }
     if (st.t === 'lose') return this.escape(dt);
+    // Bosses: walk up and trade punches (the game swings for you).
+    if (st.t === 'boss') {
+      if (!tg) return;
+      if (pl.car) { if (D(pl, tg) < 200 && speedOf(pl.car) < 40) { gc.exitCar(false); this.route = null; return; } return this.go(tg.x, tg.y, { stop: true, near: 150 }); }
+      this.input.fire = !!s.gun && D(pl, tg) < 300;
+      return this.go(tg.x, tg.y, { foot: true, run: true });
+    }
     if (st.t === 'prop') {
       const p = gc.PROPS.filter(q => q.world === gc.WORLD_ID && !gc.hasProp(q.id)).sort((a, b) => a.price - b.price)[0];
       if (!p || s.cash < p.price || !tg) return;

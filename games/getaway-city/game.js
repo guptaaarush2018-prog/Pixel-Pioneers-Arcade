@@ -652,6 +652,9 @@
   // ---------- Save ----------
 
   let s;
+  // Bump this to send everyone back to chapter 1. Money, cars, guns and property are kept.
+  const STORY_V = 2;
+  let storyReset = false;
   function fresh() {
     return { cash: 200, lifetime: 0, owned: ['compact'], perks: { engine: 0, armor: 0, nitro: 0, scanner: 0 }, heists: 0, heistDone: [0, 0, 0, 0, 0, 0], heistNext: [0, 0, 0, 0, 0, 0], raceMedal: 3,
       fares: 0, bestFares: 0, deliveries: 0, raceBest: 0, medal: 0, pkgs: [], stunts: [], intro: false, maxStars: 0, map: N,
@@ -660,7 +663,7 @@
       inv: {}, stats: { speed: 0, strength: 0, stamina: 0, toughness: 0 }, statPts: 0, rep: 0, shady: 0, shadyHot: 0,
       // Act 2: which world you're in, where you arrived, each other world's own collections (wx),
       // properties you own and the income waiting in their till, and online PvP.
-      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0, visited: [], mods: {}, casinoWon: 0 };
+      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0, visited: [], mods: {}, casinoWon: 0, storyV: STORY_V };
   }
   // Packages and stunt jumps belong to a world. Away from the city, s.pkgs and s.stunts point at
   // that world's own lists (in s.wx) and the city's are kept aside, then put back for saving.
@@ -669,6 +672,11 @@
     const raw = Arcade.load(SAVE_KEY, null);
     // The city grew: packages and ramps moved, so an old save starts those collections again.
     if (raw && raw.map !== N) { raw.pkgs = []; raw.stunts = []; }
+    if (raw && raw.storyV !== STORY_V) {
+      storyReset = !!(raw.story || Object.values(raw.wx || {}).some(w => w.story));
+      raw.story = 0; raw.items = []; raw.storyV = STORY_V;
+      for (const w of Object.values(raw.wx || {})) delete w.story;
+    }
     s = raw ? { ...fresh(), ...raw, perks: { ...fresh().perks, ...(raw.perks || {}) }, stats: { ...fresh().stats, ...(raw.stats || {}) } } : fresh();
     if (!Array.isArray(s.heistNext)) s.heistNext = [0, 0, 0, 0, 0, 0];
     if (!s.inv || typeof s.inv !== 'object') s.inv = {};
@@ -1556,6 +1564,7 @@
     if (e.code === 'KeyQ') switchGun();
     if (e.code === 'KeyG') grabOrThrow();
     if (e.code === 'KeyI') { invPanel(); return; }
+    if (e.code === 'KeyJ') { bookPanel(); return; }
     if (/^Digit[1-6]$/.test(e.code)) useItem(ITEM_IDS[+e.code.slice(5) - 1]);
     if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') {
       if (player.car) exitCar(false); else enterNearest();
@@ -1664,7 +1673,8 @@
     ui.show({ title: 'Paused', html: `<p>${money(s.cash)} · lifetime ${money(s.lifetime)}</p>${progressHtml()}${live.on ? '<p class="muted-note">Your friend keeps playing while you\'re paused.</p>' : ''}${onlineHtml()}`, button: 'Resume', onAction: () => ui.hide(), onRender: p => {
       viewButton(p, () => { ui.hide(); pause(); });
       wireOnline(p, () => { ui.hide(); pause(); });
-      p.insertAdjacentHTML('beforeend', '<div class="menu" style="margin-top:8px"><button class="btn secondary" type="button" data-world>World map</button></div>');
+      p.insertAdjacentHTML('beforeend', '<div class="menu" style="margin-top:8px"><button class="btn secondary" type="button" data-world>World map</button><button class="btn secondary" type="button" data-book>Story book (J)</button></div>');
+      p.querySelector('[data-book]')?.addEventListener('click', bookPanel);
       p.querySelector('[data-world]')?.addEventListener('click', () => worldMapPanel(null));
     } });
   }
@@ -2081,6 +2091,7 @@
     updateCars(dt);
     updatePeds(dt);
     updateOfficers(dt);
+    updateGangs(dt);
     updateRoadblocks(dt);
     updateProps(dt);
     updateBuffs(dt);
@@ -2466,6 +2477,7 @@
     for (const p of peds) if (vis(p.x, p.y)) drawPerson(p.x, p.y, p.a || 0, p.color, p.skin, p.step, p.dive > 0);
     drawSpikes2d(vis);
     drawOfficers2d(vis);
+    drawGangs2d(vis);
     drawProps2d(vis);
     if (!player.car) { drawPerson(player.x, player.y, player.a, '#7c4dff', '#ffe0bd', player.walk, false); if (s.gun) drawGunInHand(player.x, player.y, player.a); }
     const air = [];
@@ -3373,6 +3385,8 @@
     for (const p of peds) if (near(p.x, p.y, 900)) drawPerson3d(p.x, p.y, p.a || 0, p.color, p.skin, p.step, p.dive > 0);
     if (!pc) drawPerson3d(player.x, player.y, player.a, '#7c4dff', '#ffe0bd', player.walk, false);
     for (const o of officers) if (near(o.x, o.y, 900)) drawPerson3d(o.x, o.y, o.a, OFFICER_COLOR, '#f1c27d', o.step, o.stun > 0);
+    // Gang members; bosses are doubled up so they stand out.
+    for (const o of mobs) if (near(o.x, o.y, 900)) { drawPerson3d(o.x, o.y, o.a, mobColor(o), '#e0ac69', o.step, !!o.ko); if (o.boss && !o.ko) drawPerson3d(o.x, o.y, o.a, mobColor(o), '#e0ac69', o.step, false, groundAt(o.x, o.y) + 12); }
     draw3dBits(near);
     drawFriend3d();
     const tg = missionTarget();
@@ -4183,6 +4197,7 @@
       consider(c.x, c.y, c.role === 'cop' || c.ghost ? 250 : c.armored ? 200 : 0, { car: c });
     }
     if (heli) consider(heli.x, heli.y, 320, { heli }, 160);
+    for (const o of mobs) if (!o.ko && (o.awake || o.boss)) consider(o.x, o.y, o.boss ? 270 : 180, { car: o });
     for (const g of ghostHelis()) consider(g.x, g.y, 300, { heli: g }, 160);
     const tgt = best && (best.heli || best.car);
     const aim = tgt ? Math.atan2(tgt.y - from.y, tgt.x - from.x) : face;
@@ -4203,17 +4218,19 @@
     } else {
       for (let p = 0; p < G.pellets; p++) {
         const a = aim + (Math.random() * 2 - 1) * G.spread, ca = Math.cos(a), sa = Math.sin(a);
-        let x = from.x, y = from.y, hit = null;
+        let x = from.x, y = from.y, hit = null, mob = null;
         for (let d = start; d <= G.range; d += 10) {
           x = from.x + ca * d; y = from.y + sa * d;
           if (inBuilding(x, y)) break;
           hit = cars.find(c => c !== pc && !c.broken && Math.hypot(c.x - x, c.y - y) < c.T.len * 0.42);
-          if (hit) break;
+          if (hit || (mob = mobAt(x, y))) break;
         }
+        if (mob) hurtMob(mob, G.dmg);
+        if (G.blast) for (const o of mobs) if (o !== mob && Math.hypot(o.x - x, o.y - y) < G.blast) hurtMob(o, G.dmg * 0.7);
         tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: 0.07 });
         queueFx(0, from.x + ca * start, from.y + sa * start, x, y);
         if (G.blast) {
-          // Vehicles only: everyone on foot has already dived clear.
+          // Bystanders have already dived clear.
           boom(x, y, G.blast);
           for (const c of cars) {
             if (c === pc || c === hit || c.broken || Math.hypot(c.x - x, c.y - y) > G.blast) continue;
@@ -4277,6 +4294,7 @@
     }
   }
   function drawTracers3d() {
+    drawGangBars3d();
     ctx.strokeStyle = 'rgba(255,236,160,0.9)'; ctx.lineWidth = 2;
     for (const t of tracers) {
       const a = project(t.x1, groundAt(t.x1, t.y1) + 12, t.y1), b = project(t.x2, t.up ? 240 : groundAt(t.x2, t.y2) + 10, t.y2);
@@ -4367,7 +4385,7 @@
     }).join('');
     ui.show({
       title: '🔫 Bullseye Guns',
-      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}${mods}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. Guns stop vehicles, never people.</p>`,
+      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}${mods}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. Guns stop vehicles and knock out gang members; bystanders always dive clear.</p>`,
       button: 'Leave',
       onAction: () => ui.hide(),
       onRender: panel => {
@@ -4463,18 +4481,45 @@
       lines: ['"Meridian pays for every one of Kane\'s old cruisers. Take three out of service."', '"I\'ll loop the traffic cameras. You make some noise."'],
       steps: [{ t: 'stars', n: 2, why: 'Patrols incoming!' }, { t: 'shoot', n: 3, label: 'Disable 3 police cruisers (shoot them)' }, { t: 'lose', label: 'Lose the police' }, { t: 'goto', to: 'docks', label: 'Report back to Mara' }] },
     { title: "Kane's File", who: 'Vinnie', reward: 15000, needs: () => (s.heists ? '' : 'Vinnie wants proof you can handle a real job: pull off any 💼 heist first.'),
-      lines: ['"Kane\'s dirty. He keeps an evidence file at home on everyone he squeezes."', '"Get it to the City Herald and he\'s finished. Then we find out who was paying him."'],
+      lines: ['"Kane\'s dirty. He keeps an evidence file at home on everyone he squeezes."', '"Get it to the City Herald and he\'s finished. Then we go after the people paying him."'],
       steps: [{ t: 'burgle', item: 'file', kane: true, label: "Get the evidence file from Kane's house" }, { t: 'stars', n: 5, why: 'Kane sent everyone!' }, { t: 'lose', label: 'Lose them all' }, { t: 'goto', to: 'herald', label: 'Deliver the file to the 📰 City Herald' }] },
   ];
 
   const LOCAL_STORY = X ? X.story(HEIST_BASE[WORLD_ID]) : null;
-  // Every local story opens with how Meridian got its grip on that place.
-  if (LOCAL_STORY) LOCAL_STORY[0].lines.unshift(GC_EXPANSION.THREAD[WORLD_ID].intro);
   const branches = () => Object.keys(PLACES).filter(id => ((s.wx[id] || {}).story || 0) >= PLACES[id].story(0).length).length;
-  const meridianDone = () => (s.story || 0) >= STORY.length && branches() === Object.keys(PLACES).length;
+  const meridianDone = () => (s.story || 0) >= STORY.length;
+  const sideCount = () => `Side quests finished: ${branches()} of ${Object.keys(PLACES).length}`;
   function finale() {
     Arcade.flag('getaway-meridian');
     ui.show({ title: '🌍 Meridian is finished', html: `<p>${GC_EXPANSION.FINALE}</p>`, button: 'Keep playing', onAction: () => ui.hide() });
+  }
+  // ---------- The story book: every plot point you've played, in order ----------
+  // Built from your progress, so old saves get their whole history and nothing ahead is spoiled.
+  function bookHtml() {
+    const at = s.story || 0;
+    const entry = (n, c, done, extra = []) => `<div style="text-align:left;margin:0 0 10px"><b>${n}. ${c.title}</b> ${done ? '✓' : '<em>(up next)</em>'}<br><small>${c.who} · ${WORLD_NAME(c.world || 'city')}</small>${[...extra, ...c.lines].map(l => `<p style="margin:4px 0">${l}</p>`).join('')}${done ? `<small>What you did: ${c.steps.filter(x => x.label).map(x => x.label).join(' → ')}</small>` : ''}</div>`;
+    const part = (title, body, open) => `<details${open ? ' open' : ''}><summary style="cursor:pointer;margin:8px 0"><b>${title}</b></summary>${body}</details>`;
+    const acts = [['Act 1: The Getaway King', 0, ACT1], ['Act 2: Meridian', ACT1, ACT1 + ACT2.length], ['Act 3: The Director', ACT1 + ACT2.length, STORY.length]];
+    const main = acts.filter(([, from]) => at >= from).map(([title, from, end]) =>
+      part(title, STORY.slice(from, Math.min(end, at + 1)).map((c, i) => entry(from + i + 1, c, from + i < at)).join(''), at >= from && (at < end || end === STORY.length))).join('');
+    const sides = Object.keys(PLACES).map(id => {
+      const done = (s.wx[id] || {}).story || 0;
+      if (!done) return '';
+      const chs = PLACES[id].story(0), over = done >= chs.length;
+      return part(`${PLACES[id].name} (${Math.min(done, chs.length)}/${chs.length})`,
+        chs.slice(0, done + 1).map((c, i) => entry(i + 1, { ...c, world: id }, i < done)).join('') + (over ? `<p style="text-align:left">${GC_EXPANSION.THREAD[id].outro}</p>` : ''));
+    }).join('');
+    return `${main}${meridianDone() ? `<p style="text-align:left"><b>The end.</b> ${GC_EXPANSION.FINALE}</p>` : ''}<p style="margin:14px 0 4px"><b>Side quests</b></p>${sides || '<p class="muted-note">Finish part of a side quest in a tour city and it is written down here.</p>'}`;
+  }
+  function bookPanel() {
+    ui.show({ title: '📕 Story book', html: `<div style="max-height:50vh;overflow-y:auto">${bookHtml()}</div>`, button: 'Close', onAction: () => ui.hide() });
+  }
+
+  // Put each boss into the story: before the last step of the chapter that earns the showdown.
+  function addBoss(ch, extra = {}) {
+    const name = extra.voss ? VOSS[0] : GANG[3];
+    ch.steps.splice(ch.steps.length - 1, 0, { t: 'boss', label: `Beat ${name}`, ...extra });
+    ch.lines = [...ch.lines, extra.voss ? '"Voss won\'t come quietly, and has hired muscle."' : `"One more thing: ${name} and the ${GANG[0]} will be waiting."`];
   }
   const heistMark = i => markers.find(m => m.kind === 'heist' && m.heist === i);
 
@@ -4482,16 +4527,20 @@
   const placeOf = kind => markerOf(kind);
 
   function storyPanel() {
-    const local = !!LOCAL_STORY, at = local ? s.wx[WORLD_ID].story || 0 : s.story || 0;
-    const ch = local ? LOCAL_STORY[at] : STORY[at], here = markerOf('story');
-    if (!ch && local) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>"${X.name} is yours. Nothing left to prove here."</p><p class="muted-note">Fly out from the airbase or launch pad: every place has a story of its own.</p>`, button: 'Leave', onAction: () => ui.hide() });
-    if (!ch) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>${meridianDone() ? GC_EXPANSION.FINALE : ACT2_TEXT.ending}</p><p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>`, button: 'Leave', onAction: () => ui.hide() });
-    if (!local && (ch.world || 'city') !== WORLD_ID) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>Your next chapter, <b>${ch.title}</b>, is waiting in <b>${WORLD_NAME(ch.world)}</b>.</p><p class="muted-note">${ch.world === 'port' ? 'Take the ⛴️ ferry from the Ferry Pier.' : ch.world === 'moon' ? 'Take the 🚀 rocket from the Space Center.' : 'Take the ⛴️ ferry back to the city.'}</p>`, button: 'OK', onAction: () => ui.hide() });
+    // The main story comes first; a tour city's side quest runs whenever the main story is elsewhere.
+    const main = STORY[s.story || 0], local = !!LOCAL_STORY && !(main && (main.world || 'city') === WORLD_ID);
+    const at = local ? s.wx[WORLD_ID].story || 0 : s.story || 0;
+    const ch = local ? LOCAL_STORY[at] : main, here = markerOf('story');
+    // Mara and Juno only call about a side quest once you've met them.
+    const intro = local && !at && (s.story || 0) >= (X.moon ? 12 : 5) ? [GC_EXPANSION.THREAD[WORLD_ID].intro] : [];
+    if (!ch && local) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>"${X.name} is yours. Nothing left to prove here."</p><p class="muted-note">${main ? `Main story: <b>${main.title}</b>, in ${WORLD_NAME(main.world)}.` : sideCount()}</p>`, button: 'Leave', onAction: () => ui.hide() });
+    if (!ch) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>${GC_EXPANSION.FINALE}</p><p class="muted-note">${sideCount()}</p>`, button: 'Leave', onAction: () => ui.hide() });
+    if (!local && (ch.world || 'city') !== WORLD_ID) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>Your next chapter, <b>${ch.title}</b>, is waiting in <b>${WORLD_NAME(ch.world)}</b>.</p><p class="muted-note">${ch.world === 'port' ? 'Take the ⛴️ ferry from the Ferry Pier.' : ch.world === 'moon' ? 'Take the 🚀 rocket from the Space Center.' : ch.world === 'farside' || ch.world === 'shackle' ? 'Fly there from a 🚀 launch pad.' : 'Take the ⛴️ ferry back to the city.'}</p>`, button: 'OK', onAction: () => ui.hide() });
     const armed = !local || !ch.steps.some(x => x.t === 'holdup' || x.t === 'shoot') || Object.keys(s.guns || {}).length;
     const blocked = !armed ? 'You\'ll need a gun for this one: try 🔫 Bullseye Guns.' : ch.needs ? ch.needs() : '';
     ui.show({
-      title: `📖 Chapter ${at + 1}: ${ch.title}`,
-      html: `<p style="text-align:left"><b>${ch.who}</b></p>${ch.lines.map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${mission ? '<p style="color:#ff8a80">Finish your current job first.</p>' : ''}`,
+      title: local ? `🗒️ Side quest ${at + 1}/${LOCAL_STORY.length}: ${ch.title}` : `📖 Chapter ${at + 1}: ${ch.title}`,
+      html: `<p style="text-align:left"><b>${ch.who}</b></p>${[...intro, ...ch.lines].map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${mission ? '<p style="color:#ff8a80">Finish your current job first.</p>' : ''}`,
       button: blocked || mission ? 'OK' : 'Let\'s go',
       onAction: () => {
         ui.hide();
@@ -4538,12 +4587,11 @@
       w.story = (w.story || 0) + 1;
       earn(ch.reward, player.x, player.y - 40, ch.title);
       const done = w.story >= LOCAL_STORY.length;
-      say(done ? `${X.name} story complete!` : `Chapter complete: ${ch.title}`, done ? 'This place is yours' : `${markerOf('story').name} has your next job`, 3.4, '#ffd54f');
+      say(done ? `${X.name} side quest complete!` : `Part complete: ${ch.title}`, done ? 'This place is yours' : `${markerOf('story').name} has your next job`, 3.4, '#ffd54f');
       sfx.good();
       if (done) {
         Arcade.flag('getaway-local-story');
-        if (meridianDone()) finale();
-        else ui.show({ title: `${STYLE.icon} ${X.name} is free`, html: `<p>${GC_EXPANSION.THREAD[WORLD_ID].outro}</p><p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>`, button: 'Keep playing', onAction: () => ui.hide() });
+        ui.show({ title: `${STYLE.icon} ${X.name} is free`, html: `<p>${GC_EXPANSION.THREAD[WORLD_ID].outro}</p><p class="muted-note">${sideCount()}</p>`, button: 'Keep playing', onAction: () => ui.hide() });
       }
       persist();
       return;
@@ -4552,12 +4600,13 @@
     earn(ch.reward, player.x, player.y - 40, ch.title);
     const next = STORY[s.story];
     const where = !next ? '' : (next.world || 'city') !== WORLD_ID ? `Next chapter: ${WORLD_NAME(next.world)}` : `${markerOf('story').name} has your next job`;
-    say(`Chapter complete: ${ch.title}`, s.story === ACT1 ? 'You are the Getaway King · ' + where : !next ? 'King of the city, the island and the Moon' : where, 3.4, '#ffd54f');
+    say(`Chapter complete: ${ch.title}`, s.story === ACT1 ? 'You are the Getaway King · ' + where : !next ? 'Meridian is finished' : where, 3.4, '#ffd54f');
     sfx.good();
     Arcade.flag('getaway-story-1');
     if (s.story >= ACT1) Arcade.flag('getaway-story');
     if (ch.title === 'Ferry Tickets') tipLater = { t: 3.6, text: 'The ferry is yours', sub: 'Ride it to Port Sol from the ⛴️ Ferry Pier', force: true };
-    if (ch.final) { Arcade.flag('getaway-story2'); if (meridianDone()) finale(); else ui.show({ title: '👑 Tranquility is yours', html: `<p>${ACT2_TEXT.ending}</p><p class="gc-cash">${money(ch.reward)}</p>`, button: 'Keep playing', onAction: () => ui.hide() }); }
+    if (ch.act2) { Arcade.flag('getaway-story2'); ui.show({ title: '👑 Tranquility is yours', html: `<p>${ACT2_TEXT.ending}</p><p class="gc-cash">${money(ch.reward)}</p>`, button: 'Keep playing', onAction: () => ui.hide() }); }
+    if (ch.final) finale();
     persist();
     if (ch.launch) travel('moon', 'rocket');
   }
@@ -4588,6 +4637,7 @@
         say(h.name, h.twist ? GC_EXPANSION.TWIST_TEXT[h.twist] : 'Stay in the red circle to crack it', 2.6, '#ff8a80');
       } else if (Math.hypot(here.x - mark.x, here.y - mark.y) < 46 && (s.heistNext[st.i] || 0) > Date.now() && !m.warned) { say('Still on high alert', 'Come back in a few minutes', 2, '#ff8a80'); m.warned = true; }
     }
+    else if (st.t === 'boss') { if (st.mob && st.mob.ko) nextStep(); }
     else if (st.t === 'prop' && Object.keys(s.props || {}).length >= st.n) nextStep();
     else if (st.t === 'rocks' && s.pkgs.length - m.base.pkgs >= st.n) nextStep();
     else if (st.t === 'stunt' && s.stunts.length - m.base.stunts >= st.n) nextStep();
@@ -4597,6 +4647,7 @@
     const st = storyStep();
     if (!st) return null;
     if (st.t === 'steal') return { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
+    if (st.t === 'boss') return st.mob && { x: st.mob.x, y: st.mob.y, color: '#ff5252' };
     if (st.t === 'heist') { const p = heistMark(st.i); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if ((st.t === 'deliver' && player.car === st.carRef) || st.t === 'goto') { const p = placeOf(st.to); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if (st.t === 'deliver') return { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
@@ -4614,6 +4665,170 @@
     if (st.t === 'shoot') return `${m.ch.title}: disable cruisers ${(s.copsDown || 0) - m.base.copsDown}/${st.n}`;
     if (st.t === 'rocks') return `${m.ch.title}: moon rocks ${s.pkgs.length - m.base.pkgs}/${st.n}`;
     return `${m.ch.title}: ${st.label}${stars && (st.t === 'goto' || st.t === 'deliver') ? ' (lose the cops first)' : ''}`;
+  }
+
+  // ---------- Gangs and bosses ----------
+  // Every place has its own gang, hanging round its turf, and its own boss, met in its story.
+  // Nobody gets hurt for keeps: a beaten mobster sees stars and a beaten player wakes up at home.
+  // You throw punches by yourself when one is next to you; guns and your car work too.
+  const MOB_KINDS = {
+    brawler: { hp: 60, speed: 105, hit: 8, reach: 20 },
+    runner: { hp: 35, speed: 160, hit: 5, reach: 20 },
+    bruiser: { hp: 150, speed: 75, hit: 16, reach: 24 },
+    shooter: { hp: 45, speed: 85, hit: 7, reach: 230 },
+  };
+  // [gang, colour, who turns up, boss, boss move, boss health]
+  const GANGS = {
+    city: ['Brass Knuckle Boys', '#8d6e63', ['brawler', 'brawler', 'bruiser'], 'Knuckles Moretti', 'charge', 420],
+    port: ['Tidewater Crew', '#00838f', ['brawler', 'runner', 'shooter'], 'Admiral Crane', 'shots', 520],
+    moon: ['Dust Devils', '#bdbdbd', ['runner', 'runner', 'shooter'], 'Crater Kate', 'slam', 600],
+    mirage: ['The Loaded Dice', '#d81b60', ['brawler', 'shooter', 'shooter'], 'Sal Monte', 'summon', 600],
+    frost: ['Ice Breakers', '#4fc3f7', ['bruiser', 'bruiser', 'brawler'], 'Chief Halvorsen', 'charge', 800],
+    neon: ['Chrome Vipers', '#76ff03', ['runner', 'runner', 'shooter'], 'Madame Zero', 'shots', 650],
+    bayou: ['Mudcat Gang', '#558b2f', ['brawler', 'brawler', 'runner'], 'Big Gator Boudreaux', 'slam', 700],
+    alpine: ['The Quiet Men', '#eceff1', ['shooter', 'shooter', 'brawler'], 'The Banker', 'summon', 650],
+    cinder: ['Ash Dogs', '#ff5722', ['runner', 'brawler', 'bruiser'], 'Vulcan Vance', 'slam', 750],
+    jade: ['Paper Tigers', '#fbc02d', ['runner', 'runner', 'brawler'], 'Master Lo', 'charge', 650],
+    iron: ['Scab Squad', '#78909c', ['bruiser', 'brawler', 'shooter'], 'Foreman Krug', 'charge', 850],
+    farside: ['Void Rats', '#ab47bc', ['runner', 'shooter', 'brawler'], 'Warden Pike', 'shots', 750],
+    shackle: ['Frost Jackals', '#80deea', ['runner', 'bruiser', 'shooter'], 'The Signalman', 'summon', 700],
+  };
+  const VOSS = ['Director Voss', 'summon', 1200];
+  const GANG = GANGS[WORLD_ID] || GANGS.city;
+  const MOVE_TEXT = { charge: 'Charges in a straight line: step aside', shots: 'Fires in bursts: use the buildings', slam: 'Stamps the ground: back off when they flash', summon: 'Calls in more of the gang' };
+  const mobs = [];
+  let turf = null, turfT = 5, grit = 100, hurtT = 99, punchT = 0;
+  function spawnMob(x, y, kind, extra = {}) {
+    const K = MOB_KINDS[kind];
+    const o = { x, y, a: 0, vx: 0, vy: 0, step: 0, kind, hp: K.hp, max: K.hp, speed: K.speed, hit: K.hit, reach: K.reach, cool: 1, ko: 0, awake: false, ...extra };
+    mobs.push(o);
+    return o;
+  }
+  const around = (p, k) => ({ x: p.x + Math.cos(k * 2.4) * (36 + k * 9), y: p.y + Math.sin(k * 2.4) * (36 + k * 9) });
+  function spawnBoss(st) {
+    const [name, move, hp] = st.voss ? VOSS : [GANG[3], GANG[4], GANG[5]];
+    const p = randomSidewalk(600, 1400);
+    const boss = spawnMob(p.x, p.y, 'bruiser', { boss: name, move, hp, max: hp, speed: 90, hit: 18, reach: 28, moveT: 4, dash: 0 });
+    GANG[2].forEach((kind, i) => { const q = around(p, i + 1); spawnMob(q.x, q.y, kind, { guard: boss }); });
+    st.mob = boss;
+    say(`BOSS: ${name}`, MOVE_TEXT[move], 3.4, '#ff5252');
+  }
+  function hurtMob(o, n) {
+    if (o.ko) return;
+    o.hp -= n; o.awake = true; o.flash = 0.12;
+    if (o.hp > 0) return;
+    o.ko = 0.01;
+    const pay = o.boss ? 5000 : 60;
+    earn(pay, o.x, o.y - 24, o.boss ? `${o.boss} is down!` : 'Knocked out');
+    if (o.boss) { s.bosses = (s.bosses || 0) + 1; sfx.good(); shake.add(0.4); }
+  }
+  function hurtPlayer(n) {
+    if (player.car) return damage(player.car, n * 1.5);
+    grit -= n * (1 - 0.08 * ((s.stats || {}).toughness || 0));
+    hurtT = 0;
+    shake.add(0.08);
+    if (grit <= 0) jumped();
+  }
+  function jumped() {
+    const lost = Math.min(2000, Math.round(s.cash * 0.05));
+    s.cash -= lost;
+    if (mission && mission.kind === 'story') { for (const st of mission.steps) if (st.carRef) st.carRef.keep = false; mission = null; }
+    mobs.length = 0; turf = null; turfT = 30; grit = 100;
+    const home = markerOf('hideout');
+    player.x = home.x; player.y = home.y + 50;
+    sfx.bad();
+    persist();
+    ui.show({ title: '💫 Jumped!', html: `<p>The ${GANG[0]} got the better of you. You came round at home, ${money(lost)} lighter.</p><p class="muted-note">Keep moving, thin out the gang first, and bring a gun.</p>`, button: 'Back to the streets', onAction: () => ui.hide() });
+  }
+  function updateGangs(dt) {
+    if (area) return;
+    hurtT += dt; punchT -= dt;
+    if (hurtT > 3) grit = Math.min(100, grit + dt * 20);
+    const here = player.car || player, st = storyStep();
+    if (st && st.t === 'boss' && !mobs.includes(st.mob)) spawnBoss(st);
+    // The gang's turf: a few of them loitering somewhere in town.
+    if (!turf && (turfT -= dt) <= 0) {
+      turf = randomSidewalk(700, 1800);
+      for (let k = 0; k < 4; k++) { const q = around(turf, k); spawnMob(q.x, q.y, GANG[2][k % GANG[2].length], { turf: true }); }
+    }
+    if (turf && !mobs.some(o => o.turf && !o.ko)) { turf = null; turfT = 90; }
+    else if (turf && dist(turf, here) > 2600) { for (let i = mobs.length - 1; i >= 0; i--) if (mobs[i].turf) mobs.splice(i, 1); turf = null; turfT = 20; }
+    const car = player.car, fast = car && speedOf(car) > 90;
+    for (let i = mobs.length - 1; i >= 0; i--) {
+      const o = mobs[i];
+      o.flash = Math.max(0, (o.flash || 0) - dt);
+      if (o.ko) { if ((o.ko += dt) > 4) mobs.splice(i, 1); continue; }
+      // A boss you've walked away from the job on goes home, and takes the guards along.
+      const boss = o.boss ? o : o.guard;
+      if (boss && !boss.ko && !(st && st.mob === boss)) { mobs.splice(i, 1); continue; }
+      const dx = here.x - o.x, dy = here.y - o.y, d = Math.hypot(dx, dy) || 1;
+      if (fast && d < 28 && o.cool <= 0.5) { o.cool = 1; hurtMob(o, o.boss ? 40 : 200); if (o.ko) continue; }
+      if (!o.awake && d < (o.turf ? 170 : 260)) { o.awake = true; if (o.turf) say(`${GANG[0]} turf`, 'They want you gone', 2, '#ff8a80'); }
+      if (d > 700 && !o.boss) o.awake = false;
+      o.cool -= dt;
+      if (!o.awake) continue;
+      o.a = Math.atan2(dy, dx);
+      let sp = o.speed;
+      if (o.boss) {
+        o.moveT -= dt;
+        if (o.move === 'charge') {
+          if (o.dash > 0) { o.dash -= dt; o.a = o.dashA; sp = 330; }
+          else if (o.moveT <= 0) { o.dash = 0.7; o.dashA = o.a; o.moveT = 4; }
+        } else if (o.moveT <= 0 && d < 420) {
+          o.moveT = o.move === 'summon' ? 9 : 4;
+          if (o.move === 'slam') { o.warn = 0.8; }
+          else if (o.move === 'shots') { for (let k = 0; k < 3; k++) mobShot(o, here, 6); }
+          else if (mobs.filter(m => m.guard === o && !m.ko).length < 4) for (let k = 0; k < 2; k++) { const q = around(o, k + 1); spawnMob(q.x, q.y, GANG[2][k], { guard: o, awake: true }); }
+        }
+        if (o.warn > 0) { sp = 0; o.flash = 0.05; if ((o.warn -= dt) <= 0) { shake.add(0.4); if (d < 110) hurtPlayer(30); if (mobs[i] !== o) return; } }
+      }
+      const ranged = o.kind === 'shooter' && !o.boss;
+      if (ranged && d < 170) sp = 0;
+      if (d > 14) {
+        o.x += Math.cos(o.a) * sp * dt; o.y += Math.sin(o.a) * sp * dt;
+        o.step += dt * (sp ? 11 : 0);
+        collideWorld(o, q => [[q.x, q.y]], 7);
+      }
+      if (o.cool <= 0 && d < o.reach && (!car || ranged)) {
+        o.cool = ranged ? 1.8 : 1.1;
+        if (ranged) mobShot(o, here, o.hit); else hurtPlayer(o.hit);
+        if (!mobs.length) return;      // you were jumped
+      }
+      if (!car && d < 26 && punchT <= 0) {
+        punchT = 0.45;
+        hurtMob(o, 22 + 6 * ((s.stats || {}).strength || 0));
+        Arcade.tone({ freq: 160, to: 70, dur: 0.06, type: 'square', vol: 0.05 });
+      }
+    }
+  }
+  function mobShot(o, at, n) {
+    if (!clearLine(o.x, o.y, at.x, at.y)) return;
+    tracers.push({ x1: o.x, y1: o.y, x2: at.x, y2: at.y, t: 0.07 });
+    if (Math.random() < 0.65) hurtPlayer(n);
+  }
+  const mobAt = (x, y) => mobs.find(o => !o.ko && Math.hypot(o.x - x, o.y - y) < (o.boss ? 15 : 10));
+  const mobColor = o => (o.flash ? '#ffffff' : o.boss ? '#b71c1c' : GANG[1]);
+  function mobBar(o, x, y) {
+    if (o.ko) return Gfx.text(ctx, '💫', x, y, { size: 11, stroke: null });
+    if (!o.boss && o.hp >= o.max) return;
+    const w = o.boss ? 46 : 18;
+    ctx.fillStyle = '#000000aa'; ctx.fillRect(x - w / 2, y, w, 4);
+    ctx.fillStyle = o.boss ? '#ff5252' : '#ffd54f'; ctx.fillRect(x - w / 2, y, w * o.hp / o.max, 4);
+    if (o.boss) Gfx.text(ctx, o.boss, x, y - 8, { size: 11 });
+  }
+  function drawGangs2d(vis) {
+    for (const o of mobs) if (vis(o.x, o.y)) {
+      ctx.save(); ctx.translate(o.x, o.y); if (o.boss) ctx.scale(1.7, 1.7);
+      drawPerson(0, 0, o.a, mobColor(o), '#e0ac69', o.step, !!o.ko);
+      ctx.restore();
+      mobBar(o, o.x, o.y - (o.boss ? 26 : 18));
+    }
+    if (!player.car && grit < 100) { ctx.fillStyle = '#000000aa'; ctx.fillRect(player.x - 14, player.y + 14, 28, 4); ctx.fillStyle = '#66bb6a'; ctx.fillRect(player.x - 14, player.y + 14, 28 * Math.max(0, grit) / 100, 4); }
+  }
+  function drawGangBars3d() {
+    for (const o of mobs) { const q = project(o.x, groundAt(o.x, o.y) + (o.boss ? 40 : 26), o.y); if (q) mobBar(o, q.x, q.y); }
+    const q = !player.car && grit < 100 && project(player.x, groundAt(player.x, player.y) + 30, player.y);
+    if (q) { ctx.fillStyle = '#000000aa'; ctx.fillRect(q.x - 14, q.y, 28, 4); ctx.fillStyle = '#66bb6a'; ctx.fillRect(q.x - 14, q.y, 28 * Math.max(0, grit) / 100, 4); }
   }
 
   // ---------- Street heat: foot officers, roadblocks, spike strips ----------
@@ -5218,7 +5433,7 @@
   }
   function ferryPanel(m) {
     const to = WORLD_ID === 'city' ? 'port' : 'city';
-    if (WORLD_ID === 'city' && (s.story || 0) < 9) return ui.show({ title: `⛴️ ${m.name}`, html: '<p>"Port Sol? The Tidewater Crew decides who rides this boat, pal." The ferry won\'t take you yet.</p><p class="muted-note">Keep going with the story at 🍝 Vinnie\'s Diner (chapter 9 opens the ferry).</p>', button: 'OK', onAction: () => ui.hide() });
+    if (WORLD_ID === 'city' && (s.story || 0) < 9 && !s.visited.includes('port')) return ui.show({ title: `⛴️ ${m.name}`, html: '<p>"Port Sol? The Tidewater Crew decides who rides this boat, pal." The ferry won\'t take you yet.</p><p class="muted-note">Keep going with the story at 🍝 Vinnie\'s Diner (chapter 9 opens the ferry).</p>', button: 'OK', onAction: () => ui.hide() });
     const fare = hasProp('berth') ? 0 : FERRY_FARE, why = travelBlock() || (s.cash < fare ? `The fare is ${money(fare)}.` : '');
     ui.show({
       title: `⛴️ Ferry to ${WORLD_NAME(to)}`,
@@ -5229,7 +5444,7 @@
   }
   function rocketPanel(m) {
     if (ON_MOON) return worldMapPanel('rocket');
-    if ((s.story || 0) < 13) return ui.show({ title: `🚀 ${m.name}`, html: '<p>The guards wave you off: "Authorized crew only." Somebody here needs a favour first.</p><p class="muted-note">Follow the story at the ☕ Lighthouse Cafe.</p>', button: 'OK', onAction: () => ui.hide() });
+    if ((s.story || 0) < 13 && !s.visited.includes('moon')) return ui.show({ title: `🚀 ${m.name}`, html: '<p>The guards wave you off: "Authorized crew only." Somebody here needs a favour first.</p><p class="muted-note">Follow the story at the ☕ Lighthouse Cafe.</p>', button: 'OK', onAction: () => ui.hide() });
     const fare = hasProp('pad') ? 0 : ROCKET_FARE, why = travelBlock() || (s.cash < fare ? `A seat costs ${money(fare)}.` : '');
     ui.show({
       title: '🚀 Rocket to the Moon',
@@ -5306,14 +5521,14 @@
     const rows = Object.keys(GC_EXPANSION.MAP).map(id => {
       const x = PLACES[id], shut = locked(id), here = id === WORLD_ID, fare = flightFare(id, via), [done, all] = storyOf(id);
       const info = x ? `${x.police.name} · ${x.blurb}` : { city: 'Home turf: Vinnie\'s story and six heists', port: 'Sun, sea and the Tidewater Crew', moon: 'Low gravity, no police' }[id];
-      return `<div class="gc-row" data-row="${id}"><span class="gc-ico">${placeIcon(id)}</span><span class="gc-info"><b>${WORLDS[id].name}</b>${here ? '<em>You are here</em>' : ''}<small>${shut || info}</small><small>📖 ${x ? 'Local story' : 'Main story'} ${done}/${all}${done >= all ? ' ✓' : ''}</small></span>
+      return `<div class="gc-row" data-row="${id}"><span class="gc-ico">${placeIcon(id)}</span><span class="gc-info"><b>${WORLDS[id].name}</b>${here ? '<em>You are here</em>' : ''}<small>${shut || info}</small><small>${x ? '🗒️ Side quest' : '📖 Main story'} ${done}/${all}${done >= all ? ' ✓' : ''}</small></span>
         ${canFly(id, via) ? `<button class="btn gc-buy" type="button" data-fly="${id}" ${why || s.cash < fare ? 'disabled' : ''}>${money(fare)}</button>` : ''}</div>`;
     }).join('');
     ui.show({
       title: via === 'rocket' ? '🚀 Where to?' : via ? '🛫 Departures' : '🗺️ World map',
       html: `${worldChart(via)}
-        <p class="muted-note">Tap a pin for details. Gold: you are here. Green: story finished.</p>
-        <p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>
+        <p class="muted-note">Tap a pin for details. Gold: you are here. Green: all done.</p>
+        <p class="muted-note">${sideCount()}</p>
         <p class="gc-cash">${money(s.cash)}</p>${why ? `<p style="color:#ff8a80">${why}</p>` : ''}<div class="gc-list">${rows}</div>${via && (live.on || pub) ? '<p class="muted-note">Flying leaves the online city.</p>' : ''}${via ? '' : '<p class="muted-note">Fly from any 🛫 airbase.</p>'}`,
       // On a launch pad the main button is the ride home to Port Sol.
       button: via === 'rocket' && !why ? 'Return to Port Sol' : 'Close',
@@ -5414,7 +5629,7 @@
         ]
       }
     ],
-    "ending": "\"From the diner to the Moon. Voss has bolted for the far side, and Meridian still has branches in other towns and colonies. Close every one, King.\"",
+    "ending": "\"From the diner to the Moon, and Voss has bolted for the far side. Don't let the trail go cold: Juno is waiting at Mission Control.\"",
     "portIntro": "\"Welcome ashore, speedster. Meridian's cars leave from these docks. Let's change that.\""
   };
   const ACT2 = [
@@ -5430,10 +5645,34 @@
       steps: [{ t: 'steal', car: 'compact', label: 'Steal the marked Pip Compact (the chip is in the glovebox)' }, { t: 'deliver', to: 'rocket', minHp: 0.5, label: 'Bring it to the 🚀 Space Center' }, { t: 'stars', n: 2, why: 'Bribed cruisers!' }, { t: 'shoot', n: 2, label: 'Disable 2 police cruisers' }, { t: 'lose', label: 'Lose the police' }, { t: 'goto', to: 'rocket', label: 'Meet Juno at the 🚀 Space Center' }] },
     { title: 'Liftoff', world: 'port', reward: 20000, launch: true,
       steps: [{ t: 'stars', n: 4, why: 'Tidewater tipped off the police!' }, { t: 'lose', label: 'Lose the 4-star chase' }, { t: 'goto', to: 'rocket', label: 'Get to the 🚀 launch pad' }] },
-    { title: 'Sea of Tranquility', world: 'moon', reward: 50000, final: true,
+    { title: 'Sea of Tranquility', world: 'moon', reward: 50000, act2: true,
       steps: [{ t: 'rocks', n: 5, label: 'Collect 5 moon rocks' }, { t: 'stunt', n: 1, label: 'Land a new stunt jump in low gravity' }, { t: 'goto', to: 'hideout', label: 'Drive back to the 🏠 Moon Base' }] },
   ];
   ACT2.forEach((ch, i) => { const t = ACT2_TEXT.chapters[i]; ch.who = t.who; ch.lines = t.lines; STORY.push(ch); });
+
+  // Act 3: chapters 15 to 19. Voss runs from the Moon and the trail leads back to the diner.
+  STORY.push(
+    { title: 'Tyre Tracks', world: 'moon', who: 'Dr. Juno Park', reward: 30000,
+      lines: ['"Those rocks prove what Meridian dug up. They don\'t put Voss in a cell."', '"Voss left a rover behind in a hurry. Its navigator knows where they went. Get it to the Launch Pad in one piece."'],
+      steps: [{ t: 'steal', car: 'rover', label: "Take Voss's marked Moon Rover" }, { t: 'deliver', to: 'rocket', minHp: 0.6, label: 'Bring it to the 🚀 Launch Pad (keep it above 60%)' }] },
+    { title: 'Drill Bay Nine', world: 'farside', who: 'Chief Okoro', reward: 40000,
+      lines: ['"Juno sent you? Voss came through here and bought every guard we have."', '"Lead them off my crew, lose them, then we talk."'],
+      steps: [{ t: 'stars', n: 3, why: "Voss's guards!" }, { t: 'lose', label: 'Lose Colony Security' }, { t: 'goto', to: 'story', label: 'Back to Drill Bay Nine' }] },
+    { title: 'Last Transmission', world: 'shackle', who: 'Dr. Imani', reward: 45000,
+      lines: ['"Okoro says you are looking for a Director. My telescope heard one."', '"A single message, sent to Port Sol: bring the boat. Take my rover to the pad and go."'],
+      steps: [{ t: 'steal', car: 'rover', label: 'Take the marked Moon Rover' }, { t: 'deliver', to: 'rocket', minHp: 0.5, label: 'Drive to the 🚀 Launch Pad' }] },
+    { title: 'The Boat', world: 'port', who: 'Captain Inez', reward: 50000,
+      lines: ['"Voss landed an hour ago. Tidewater is holding a Vento Sport for the ride to the boat."', '"No car, no boat. Take it to the Export Docks and Voss has to run home the long way."'],
+      steps: [{ t: 'steal', car: 'sports', label: "Steal Voss's marked Vento Sport" }, { t: 'deliver', to: 'docks', minHp: 0.6, label: 'Deliver it to the 🚢 Export Docks' }, { t: 'lose', label: 'Lose any cops' }, { t: 'goto', to: 'story', label: 'Back to the ☕ Lighthouse Cafe' }] },
+    { title: 'Where It Started', world: 'city', who: 'Vinnie', reward: 100000, final: true,
+      lines: ['"Your Director is in town, kid, buying back Kane\'s ledger. Only I\'ve still got it."', '"Every cop Meridian ever paid wants it. Get it to the City Herald."'],
+      steps: [{ t: 'stars', n: 5, why: 'Every paid cop in town!' }, { t: 'lose', label: 'Lose them all' }, { t: 'goto', to: 'herald', label: 'Take the ledger to the 📰 City Herald' }] },
+  );
+
+  // One boss per world, in the main story, and one to finish each side quest.
+  if (LOCAL_STORY) addBoss(LOCAL_STORY[LOCAL_STORY.length - 1]);
+  for (const [title, world] of [['Blind Spots', 'city'], ['Salt and Sirens', 'port'], ['Sea of Tranquility', 'moon'], ['Drill Bay Nine', 'farside'], ['Last Transmission', 'shackle']]) if (world === WORLD_ID) addBoss(STORY.find(c => c.title === title));
+  if (WORLD_ID === 'city') addBoss(STORY[STORY.length - 1], { voss: true });
 
   // ---------- PvP online: bounties and player cops (opt-in) ----------
   // Free roam stays friendly unless you switch PvP on. With it on, being wanted (2★ or more) puts a
@@ -6131,7 +6370,8 @@
   };
   function showIntro() {
     const html = WORLD_ID !== 'city' ? `<p>${money(s.cash)} in your pocket · you're in <b>${WD.name}</b></p>${worldTips[WORLD_ID] || `<p>${X.blurb}</p><ul><li>Police: <b>${X.police.name}</b>. Story: <b>${X.places.story}</b>.</li><li><b>M</b> shows the street map. Travel from the ${ON_MOON ? '🚀 launch pad' : '🛫 airbase'}.</li></ul>`}` : s.intro ? `<p>${money(s.cash)} in your pocket · ${s.heists} heists pulled</p>${tips}` : `<p>A whole city to drive around, and plenty of ways to make money in it.</p>${tips}`;
-    ui.show({ title: `${STYLE.icon} ${WORLD_ID === 'moon' ? 'The Moon' : WD.name}`, html: html + onlineHtml(), button: 'Hit the streets', onAction: () => { s.intro = true; persist(); ui.hide(); }, onRender: p => { viewButton(p, showIntro); wireOnline(p, showIntro); } });
+    const news = storyReset ? '<p style="color:#ffd54f"><b>The story starts over.</b> Gangs and bosses have moved in, so everyone begins again at chapter 1 at Vinnie\'s Diner. Your money, cars, guns and property are safe.</p>' : '';
+    ui.show({ title: `${STYLE.icon} ${WORLD_ID === 'moon' ? 'The Moon' : WD.name}`, html: news + html + onlineHtml(), button: 'Hit the streets', onAction: () => { s.intro = true; persist(); ui.hide(); }, onRender: p => { viewButton(p, showIntro); wireOnline(p, showIntro); } });
   }
   showIntro();
   const invite = Live.invite('getaway');
@@ -6148,7 +6388,7 @@
     enterNearest, exitCar, enterArea, buyCar, buyPerk, buyGun, sellBag, takeCar, rideMetro,
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
-    storyPanel, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
+    storyPanel, mobs, hurtMob, GANGS, get storyReset() { return storyReset; }, bookPanel, bookHtml, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
     CARS, carSprite, nextStep, mapClick, hintTarget, get waypoint() { return waypoint; }, WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
     worldProgress, clearStars, onPvp, setPvp, setDuty, bountyOf, saveView, checkRamps, sprintGate, footSpeed, get sprinting() { return sprinting; },
     ghostHelis, news, alerts, reportCrime, get friend() { return friend; }, get tracers() { return tracers; },

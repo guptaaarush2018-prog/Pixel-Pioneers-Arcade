@@ -12,6 +12,8 @@ const away = (gc, kind) => { const m = gc.markerOf(kind); gc.player.car = null; 
 // Start a chapter from the world's story marker.
 function startChapter(g, gc, run) { away(gc, 'story'); run(0.2); gc.storyPanel(); g.press(); return gc.mission; }
 
+const beatBoss = (gc, run) => { run(0.2); const st = gc.mission.steps[gc.mission.i]; ok(st.t === 'boss' && st.mob, `boss appears: ${st.mob && st.mob.boss}`); gc.hurtMob(st.mob, 1e6); run(0.2); };
+
 // ---------- City ----------
 let g = load({ seed: 3 }), gc = g.gc, run = runOn(g);
 run(1);
@@ -99,7 +101,7 @@ ok(/Marina/.test(g.panel.html), 'chapter 11 asks for the yacht vault first');
 g.close(); gc.s.heistDone[6] = 1;
 m = startChapter(g, gc, run);
 ok(m && m.ch.title === 'Salt and Sirens' && gc.stars >= 3, 'chapter 11: patrols incoming');
-loseHeat(gc, run); at(gc, 'story'); run(0.3);
+loseHeat(gc, run); beatBoss(gc, run); at(gc, 'story'); run(0.3);
 ok(gc.s.story === 11, 'chapter 11 complete');
 // Rocket locked until 13.
 g.close(); gc.rocketPanel(gc.markerOf('rocket'));
@@ -142,6 +144,7 @@ for (const p of gc.packages.filter(p => !gc.s.pkgs.includes(p.id)).slice(0, 5)) 
 ok(gc.mission && gc.mission.i === 1, 'five moon rocks found');
 gc.s.stunts.push(gc.ramps.find(r => !gc.s.stunts.includes(r.id)).id); run(0.1);
 ok(gc.mission && gc.mission.i === 2, 'stunt done');
+beatBoss(gc, run);
 at(gc, 'hideout'); run(0.3);
 ok(gc.s.story === 14 && g.flags.has('getaway-story2'), 'Act 2 finished');
 ok(gc.worldProgress().length >= 4, 'Moon checklist');
