@@ -591,7 +591,7 @@
       Gfx.roundRect(c, cabX + 1, 4, 4, Wd - 8, 2); c.fill();
       c.globalAlpha = 1;
       c.fillStyle = shade(color, 0.05);
-      Gfx.roundRect(c, cabX + 6, 4, cabW - 14, Wd - 8, 3); c.fill();
+      Gfx.roundRect(c, cabX + 6, 4, Math.max(0, cabW - 14), Wd - 8, 3); c.fill();   // short cars have no roof panel
       // Lights.
       c.fillStyle = '#fff59d';
       c.fillRect(L - 3, 2, 3, 5); c.fillRect(L - 3, Wd - 7, 3, 5);
@@ -5980,7 +5980,7 @@
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
     storyPanel, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
-    WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
+    CARS, carSprite, WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
     worldProgress, clearStars, onPvp, setPvp, setDuty, bountyOf, saveView, checkRamps, sprintGate, footSpeed, get sprinting() { return sprinting; },
     ghostHelis, news, alerts, reportCrime, get friend() { return friend; }, get tracers() { return tracers; },
   };
