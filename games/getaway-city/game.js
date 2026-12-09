@@ -1586,6 +1586,14 @@
   const onDown = e => {
     const p = toCanvas(e);
     if (mapOpen) return mapClick(p);
+    if (e.pointerType === 'mouse' && view3d && !area && !botIn && e.currentTarget === glCanvas) {
+      // 3D with a mouse: the first click grabs the pointer for mouse aim; right button zooms in.
+      if (document.pointerLockElement !== glCanvas) {
+        if (e.button === 0) { try { glCanvas.requestPointerLock()?.catch?.(() => {}); } catch {} }
+        return;
+      }
+      if (e.button === 2) { aim3.ads = true; return; }
+    }
     if (e.pointerType === 'mouse' && e.button === 0 && s.gun && !area) { clickFire = true; return; }
     if (e.pointerType !== 'mouse') {
       const b = TOUCH_BTNS.find(b => Math.hypot(p.x - b.x, p.y - b.y) < b.r);
@@ -1600,13 +1608,47 @@
   };
   const onMove = e => { if (joy && joy.id === e.pointerId) { const p = toCanvas(e); joy.x = p.x; joy.y = p.y; } };
   const endPtr = e => { if (joy && joy.id === e.pointerId) joy = null; if (touchBrake === e.pointerId) touchBrake = false; if (e.pointerType === 'mouse') clickFire = false; };
-  addEventListener('pointerup', e => { if (e.pointerType === 'mouse') clickFire = false; });
-  addEventListener('blur', () => { clickFire = false; });
+  addEventListener('pointerup', e => { if (e.pointerType === 'mouse') { if (e.button === 2) aim3.ads = false; else clickFire = false; } });
+  addEventListener('blur', () => { clickFire = false; aim3.ads = false; });
+
+  // Mouse aim in 3D. Click the view and the pointer locks: on foot the mouse turns you and an
+  // over-the-shoulder camera (WASD walks and strafes), and shots go where the crosshair is; hold
+  // the right button to zoom. In a car the mouse swings the camera round for drive-bys and it
+  // drifts back behind the car when you let go. Esc frees the cursor and pauses; menus free it too.
+  const aim3 = { pitch: 0.06, off: 0, cp: 0, idle: 0, ads: false, zoom: 0, quiet: false, hit: 0, kick: 0, car: null, tip: false };
+  const SENS = 0.0024;
+  const aimLocked = () => !botIn && view3d && !area && document.pointerLockElement === glCanvas;
+  function releaseAim() {
+    aim3.ads = false;
+    if (document.pointerLockElement) { aim3.quiet = true; document.exitPointerLock?.(); }
+  }
+  addEventListener('mousemove', e => {
+    if (!aimLocked() || !overlayEl.hidden) return;
+    const k = SENS * (1 - aim3.zoom * 0.5), mx = clamp(e.movementX || 0, -150, 150) * k, my = clamp(e.movementY || 0, -150, 150) * k;
+    if (player.car) {
+      aim3.off = clamp(aim3.off + mx, -Math.PI, Math.PI);
+      aim3.cp = clamp(aim3.cp - my, -0.15, 0.75);
+      aim3.idle = 0;
+    } else {
+      player.a += mx;
+      aim3.pitch = clamp(aim3.pitch - my, -0.5, 1.05);
+    }
+  });
+  document.addEventListener('pointerlockchange', () => {
+    if (document.pointerLockElement) {
+      if (!aim3.tip) { aim3.tip = true; say('Mouse aim', 'Move to look · click to fire · right-click to zoom · Esc frees the mouse', 3, '#80deea'); }
+      return;
+    }
+    clickFire = false; aim3.ads = false;
+    if (aim3.quiet) { aim3.quiet = false; return; }
+    if (overlayEl.hidden) pause();          // Esc frees the cursor, and pauses
+  });
   for (const el of [canvas, document.getElementById('game3d')]) {
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', endPtr);
     el.addEventListener('pointercancel', endPtr);
+    el.addEventListener('contextmenu', e => e.preventDefault());
   }
 
   // botIn: the playtest bot's controls (dev only), used instead of the keyboard when set.
@@ -1728,6 +1770,19 @@
       drive(car, throttle, steer, c.brake, c.boost, dt);
       if (!c.boost && player.nitro < nitroCap()) player.nitro = Math.min(nitroCap(), player.nitro + dt * 0.25);
       player.x = car.x; player.y = car.y;
+    } else if (aimLocked()) {
+      // Mouse aim on foot: the mouse faces you, W/S walk, A/D strafe; zooming in slows you to a walk.
+      const fwd = -c.y, side = c.x, m = Math.hypot(fwd, side);
+      const sp = footSpeed(c.boost && fwd > 0 && !aim3.ads) * (fwd < 0 ? 0.65 : fwd > 0 ? 1 : 0.85) * (aim3.ads ? 0.55 : 1);
+      if (m) {
+        const ca = Math.cos(player.a), sa = Math.sin(player.a);
+        player.vx = (ca * fwd - sa * side) / m * sp;
+        player.vy = (sa * fwd + ca * side) / m * sp;
+        player.walk += dt * (sprinting ? 14 : 9);
+      } else { player.vx = 0; player.vy = 0; }
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      collideWorld(player, o => [[o.x, o.y]], 8);
     } else if (view3d) {
       // On foot in 3D: turn with left/right, walk with up/down; the camera follows behind.
       let turn = c.x, move = -c.y;
@@ -3332,21 +3387,47 @@
     let heading = pc ? pc.a : player.a;
     if (pc && sp > 80 && fwdSpeed(pc) > 0) heading = pc.a + angDiff(Math.atan2(pc.vy, pc.vx), pc.a) * 0.6;
     if (!cam3.ready) { cam3.a = heading; cam3.cur = cam3.dist = pc ? 90 : 50; cam3.ready = true; }
-    cam3.a += angDiff(heading, cam3.a) * (1 - Math.exp(-(pc ? 4 : 6) * dt));
-    view3.back = keys.has('KeyC');
-    const ca = cam3.a + (view3.back ? Math.PI : 0);
-    const want = pc ? 88 + sp * 0.05 : 50, hgt = pc ? 34 + sp * 0.015 : 24;
-    cam3.dist = Gfx.approach(cam3.dist, want, 3, dt);
-    let d = cam3.dist;
-    for (let k = 12; k <= cam3.dist; k += 6) if (solidAt(tgt.x - Math.cos(ca) * k, tgt.y - Math.sin(ca) * k)) { d = Math.max(10, k - 8); break; }
-    cam3.cur = d < cam3.cur ? d : Gfx.approach(cam3.cur, d, 2.5, dt);
+    const aiming = aimLocked();
+    if (aim3.car !== pc) { aim3.car = pc; aim3.off = 0; aim3.cp = 0; }
+    if (pc && aiming && (aim3.idle += dt) > 1.6) { aim3.off *= Math.exp(-3 * dt); aim3.cp *= Math.exp(-3 * dt); }
+    aim3.zoom = Gfx.approach(aim3.zoom, aiming && aim3.ads && !pc ? 1 : 0, 9, dt);
+    aim3.kick *= Math.exp(-14 * dt);
+    if (aiming && !pc) cam3.a = player.a;   // mouse aim on foot: the camera is your eyes, no lag
+    else cam3.a += angDiff(heading, cam3.a) * (1 - Math.exp(-(pc ? 4 : 6) * dt));
+    view3.back = keys.has('KeyC') && !(aiming && !pc);
+    const ca = cam3.a + (view3.back ? Math.PI : 0) + (aiming && pc ? aim3.off : 0);
     const baseY = groundAt(tgt.x, tgt.y) + (pc ? pc.z : 0);
     const sh = shake.offset(8);
-    const ex = tgt.x - Math.cos(ca) * cam3.cur + sh.x * 0.5, ez = tgt.y - Math.sin(ca) * cam3.cur + sh.y * 0.5, ey = baseY + hgt;
-    const lx = tgt.x + Math.cos(ca) * 30, lz = tgt.y + Math.sin(ca) * 30, ly = baseY + (pc ? 10 : 14);
+    let ex, ey, ez, lx, ly, lz;
+    if (aiming && !pc) {
+      // Over the right shoulder, pitched with the mouse; the screen centre is where you aim.
+      const p = aim3.pitch + aim3.kick, cp = Math.cos(p), spp = Math.sin(p), fx = Math.cos(ca), fz = Math.sin(ca);
+      const side = 12 + aim3.zoom * 8, px = tgt.x - fz * side, pz = tgt.y + fx * side, py = baseY + 19;
+      const want = 46 - aim3.zoom * 10;
+      cam3.dist = Gfx.approach(cam3.dist, want, 6, dt);
+      let d = cam3.dist;
+      for (let k = 6; k <= cam3.dist; k += 4) if (solidAt(px - fx * cp * k, pz - fz * cp * k)) { d = Math.max(6, k - 5); break; }
+      cam3.cur = d < cam3.cur ? d : Gfx.approach(cam3.cur, d, 4, dt);
+      ex = px - fx * cp * cam3.cur + sh.x * 0.3; ez = pz - fz * cp * cam3.cur + sh.y * 0.3;
+      ey = Math.max(groundAt(ex, ez) + 3, py - spp * cam3.cur);
+      lx = px + fx * cp * 40; lz = pz + fz * cp * 40; ly = py + spp * 40;
+    } else {
+      const want = pc ? 88 + sp * 0.05 : 50, hgt = pc ? 34 + sp * 0.015 : 24;
+      cam3.dist = Gfx.approach(cam3.dist, want, 3, dt);
+      let d = cam3.dist;
+      for (let k = 12; k <= cam3.dist; k += 6) if (solidAt(tgt.x - Math.cos(ca) * k, tgt.y - Math.sin(ca) * k)) { d = Math.max(10, k - 8); break; }
+      cam3.cur = d < cam3.cur ? d : Gfx.approach(cam3.cur, d, 2.5, dt);
+      ex = tgt.x - Math.cos(ca) * cam3.cur + sh.x * 0.5; ez = tgt.y - Math.sin(ca) * cam3.cur + sh.y * 0.5; ey = baseY + hgt;
+      // Mouse aim in a car looks further down the road, so the crosshair clears your own roof.
+      const look = aiming && pc ? 110 : 30;
+      lx = tgt.x + Math.cos(ca) * look; lz = tgt.y + Math.sin(ca) * look; ly = baseY + (aiming && pc ? 14 : pc ? 10 : 14);
+      // Mouse aim in a car: tilt the view up (to the chopper, say) as well as round.
+      if (aiming && pc) ly += Math.tan(aim3.cp + aim3.kick) * Math.hypot(lx - ex, lz - ez);
+    }
     const yaw = Math.atan2(lx - ex, -(lz - ez)), pitch = Math.atan2(ly - ey, Math.hypot(lx - ex, lz - ez));
     const boosting = pc && player.nitro > 0 && held('ShiftLeft', 'ShiftRight') && held('KeyW', 'ArrowUp');
-    cam3.fov = Gfx.approach(cam3.fov, 1.05 + Math.min(0.22, sp / 2200) + (boosting ? 0.1 : 0), 3, dt);
+    const fovWant = aiming && !pc ? 1.05 - aim3.zoom * 0.32 : 1.05 + Math.min(0.22, sp / 2200) + (boosting ? 0.1 : 0);
+    cam3.fov = aiming && !pc ? fovWant : Gfx.approach(cam3.fov, fovWant, 3, dt);
     Object.assign(view3, { ex, ez, ca, f: 1 / Math.tan(cam3.fov / 2) });
 
     // Sky and light follow the clock.
@@ -3543,6 +3624,7 @@
     }
     drawTracers3d();
     friendTag3d();
+    if (overlayEl.hidden && !mapOpen) drawCrosshair();
     if (view3.back) Gfx.text(ctx, 'REAR VIEW', W / 2, H - 24, { size: 14, color: '#80deea' });
   }
 
@@ -4170,6 +4252,7 @@
   }
   function updateGun(dt) {
     gunT = Math.max(0, gunT - dt);
+    aim3.hit = Math.max(0, aim3.hit - dt);
     for (let i = tracers.length - 1; i >= 0; i--) { tracers[i].t -= dt; if (tracers[i].t <= 0) tracers.splice(i, 1); }
     if (empRing) { empRing.t += dt; if (empRing.t > 0.6) empRing = null; }
     if (!s.gun || !firing() || gunT > 0) return;
@@ -4178,8 +4261,8 @@
     gunT = G.rate;
     s.guns[s.gun]--;
     if (G.emp) return firePulse(G);
-    const pc = player.car, from = pc || player, face = pc ? pc.a : player.a;
-    if (pc && !driveByTip) { driveByTip = true; say('Drive-by', 'Shots lock onto police cars, the chopper and armored trucks', 1.8, '#cfd8dc'); }
+    const pc = player.car, from = pc || player, face = pc ? pc.a : player.a, mouse = aimLocked();
+    if (pc && !driveByTip) { driveByTip = true; say('Drive-by', mouse ? 'Swing the view with the mouse and fire where the crosshair is' : 'Shots lock onto police cars, the chopper and armored trucks', 1.8, '#cfd8dc'); }
     // Aim help: the best target roughly where you're facing on foot, or anywhere round the car.
     // Police first, then the chopper, then armored trucks; from a car, only those.
     const cone = pc ? Math.PI : 0.6;
@@ -4191,16 +4274,20 @@
       if (!t.heli && !clearLine(from.x, from.y, x, y)) return;
       if (d - pri < bs) { bs = d - pri; best = t; }
     };
-    for (const c of cars) {
-      if (c.broken || c === pc || c.role === 'wreck') continue;
-      if (pc && c.role !== 'cop' && !c.armored && !c.ghost) continue;
-      consider(c.x, c.y, c.role === 'cop' || c.ghost ? 250 : c.armored ? 200 : 0, { car: c });
+    if (mouse) best = crossTarget(G, from, pc);
+    else {
+      for (const c of cars) {
+        if (c.broken || c === pc || c.role === 'wreck') continue;
+        if (pc && c.role !== 'cop' && !c.armored && !c.ghost) continue;
+        consider(c.x, c.y, c.role === 'cop' || c.ghost ? 250 : c.armored ? 200 : 0, { car: c });
+      }
+      if (heli) consider(heli.x, heli.y, 320, { heli }, 160);
+      for (const o of mobs) if (!o.ko && (o.awake || o.boss)) consider(o.x, o.y, o.boss ? 270 : 180, { car: o });
+      for (const g of ghostHelis()) consider(g.x, g.y, 300, { heli: g }, 160);
     }
-    if (heli) consider(heli.x, heli.y, 320, { heli }, 160);
-    for (const o of mobs) if (!o.ko && (o.awake || o.boss)) consider(o.x, o.y, o.boss ? 270 : 180, { car: o });
-    for (const g of ghostHelis()) consider(g.x, g.y, 300, { heli: g }, 160);
     const tgt = best && (best.heli || best.car);
-    const aim = tgt ? Math.atan2(tgt.y - from.y, tgt.x - from.x) : face;
+    const aim = tgt ? Math.atan2(tgt.y - from.y, tgt.x - from.x) : mouse ? view3.ca : face;
+    if (mouse) aim3.kick += ({ pistol: 0.025, smg: 0.01, shotgun: 0.06, rifle: 0.05 })[s.gun] || 0.02;
     const start = pc ? pc.T.len * 0.55 : 10;
     let hitCop = false;
     if (best && best.heli) {
@@ -4211,6 +4298,7 @@
       if (hits) {
         const dmg = G.dmg * G.pellets * (s.gun === 'shotgun' ? 0.5 : 1);
         H.flash = 0.08;
+        aim3.hit = 0.2;
         if (H !== heli) H.pend = (H.pend || 0) + dmg;      // someone else's chopper: tell them
         else { heli.hp -= dmg; if (heli.hp <= 0) heliDown(); }
       }
@@ -4227,7 +4315,7 @@
         }
         if (mob) hurtMob(mob, G.dmg);
         if (G.blast) for (const o of mobs) if (o !== mob && Math.hypot(o.x - x, o.y - y) < G.blast) hurtMob(o, G.dmg * 0.7);
-        tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: 0.07 });
+        tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: 0.07, h2: mouse ? (hit ? groundAt(x, y) + (hit.z || 0) + 8 : mob ? groundAt(x, y) + 8 : aimHeight(from, x, y)) : undefined });
         queueFx(0, from.x + ca * start, from.y + sa * start, x, y);
         if (G.blast) {
           // Bystanders have already dived clear.
@@ -4242,6 +4330,7 @@
         if (!hit) continue;
         const wasCop = hit.role === 'cop' || !!hit.ghost;
         damage(hit, G.dmg);
+        aim3.hit = 0.2;
         hit.flash = 0.1;
         for (let k = 0; k < 4; k++) fx.emit({ x, y, vx: Gfx.rand(-120, 120), vy: Gfx.rand(-120, 120), drag: 3, life: 0.25, size: 2, color: '#ffe082', shape: 'spark' });
         if (wasCop) {
@@ -4293,11 +4382,81 @@
       ctx.beginPath(); ctx.arc(empRing.x, empRing.y, empRing.r * Math.min(1, empRing.t / 0.25), 0, TAU); ctx.stroke();
     }
   }
+  // Mouse aim: what's under the crosshair (the screen centre), with a little give that grows with
+  // the gun's spread and shrinks when zoomed. A car counts if the crosshair is on its body.
+  function crossTarget(G, from, pc) {
+    const cx = W / 2, cy = H / 2, scale = view3.f * H / 2;
+    const tol = ((pc ? 46 : 22) + (G.spread || 0.05) * scale * 0.6) * (1 - aim3.zoom * 0.35);
+    let best = null, bs = Infinity;
+    const test = (x, y, h, t, size, extra = 0) => {
+      if (Math.hypot(x - from.x, y - from.y) > G.range + extra) return;
+      const q = project(x, h, y);
+      if (!q) return;
+      const r = tol + size * scale / q.w, k = Math.hypot(q.x - cx, q.y - cy) / r;
+      if (k > 1 || k >= bs) return;
+      if (!t.heli && !clearLine(from.x, from.y, x, y)) return;
+      bs = k; best = t;
+    };
+    for (const c of cars) {
+      if (c.broken || c === pc || c.role === 'wreck') continue;
+      test(c.x, c.y, groundAt(c.x, c.y) + (c.z || 0) + 8, { car: c }, c.T.len * 0.45);
+    }
+    for (const o of mobs) if (!o.ko) test(o.x, o.y, groundAt(o.x, o.y) + 8, { car: o }, o.boss ? 15 : 10);
+    if (heli) test(heli.x, heli.y, 240, { heli }, 40, 160);
+    for (const g of ghostHelis()) test(g.x, g.y, 240, { heli: g }, 40, 160);
+    return best;
+  }
+  // How high the crosshair's line of sight is at (x, y), so a missed shot's tracer follows it.
+  function aimHeight(from, x, y) {
+    const base = groundAt(from.x, from.y) + (player.car ? player.car.z || 0 : 0);
+    const p = player.car ? aim3.cp : aim3.pitch;
+    return clamp(base + 19 + Math.tan(p) * Math.hypot(x - from.x, y - from.y), groundAt(x, y) + 1, 400);
+  }
+  function drawCrosshair() {
+    if (!aimLocked()) {
+      // A mouse player with a gun out who hasn't clicked in yet: tell them how.
+      if (s.gun && !area && !matchMedia('(pointer: coarse)').matches) Gfx.text(ctx, '🖱️ Click the view to aim with the mouse', W / 2, H - 50, { size: 13, color: '#cfd8dc', width: 3 });
+      return;
+    }
+    const cx = W / 2, cy = H / 2, G = s.gun && GUNS[s.gun];
+    const on = G && !G.emp && crossTarget(G, player.car || player, player.car);
+    const col = on ? '#ff5252' : 'rgba(255,255,255,0.92)';
+    ctx.save();
+    ctx.lineCap = 'round';
+    if (!G) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, TAU); ctx.fill();
+    } else if (G.emp) {
+      ctx.strokeStyle = '#80d8ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, 16, 0, TAU); ctx.stroke();
+    } else {
+      // Four ticks that open up with the gun's spread and the recoil, closing in when zoomed.
+      const gap = (5 + G.spread * 120 + aim3.kick * 160 + (gunT > 0 ? 3 : 0)) * (1 - aim3.zoom * 0.4) + (player.car ? 6 : 0);
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 4;
+      const ticks = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - gap - 8, cy); ctx.lineTo(cx - gap, cy); ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + gap + 8, cy);
+        ctx.moveTo(cx, cy - gap - 8); ctx.lineTo(cx, cy - gap); ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + 8);
+        ctx.stroke();
+      };
+      ticks();
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ticks();
+      ctx.fillStyle = col; ctx.fillRect(cx - 1, cy - 1, 2, 2);
+      const n = s.guns[s.gun] || 0;
+      Gfx.text(ctx, `${n}`, cx + gap + 26, cy + 14, { size: 12, color: n ? '#fff' : '#ff8a80', width: 3 });
+    }
+    if (aim3.hit > 0) {
+      // Hit marker.
+      ctx.globalAlpha = aim3.hit / 0.2; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(cx + sx * 7, cy + sy * 7); ctx.lineTo(cx + sx * 14, cy + sy * 14); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   function drawTracers3d() {
     drawGangBars3d();
     ctx.strokeStyle = 'rgba(255,236,160,0.9)'; ctx.lineWidth = 2;
     for (const t of tracers) {
-      const a = project(t.x1, groundAt(t.x1, t.y1) + 12, t.y1), b = project(t.x2, t.up ? 240 : groundAt(t.x2, t.y2) + 10, t.y2);
+      const a = project(t.x1, groundAt(t.x1, t.y1) + 12, t.y1), b = project(t.x2, t.up ? 240 : t.h2 ?? groundAt(t.x2, t.y2) + 10, t.y2);
       if (!a || !b) continue;
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
@@ -4385,7 +4544,7 @@
     }).join('');
     ui.show({
       title: '🔫 Bullseye Guns',
-      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}${mods}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. Guns stop vehicles and knock out gang members; bystanders always dive clear.</p>`,
+      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}${mods}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. In 3D, click the view for <b>mouse aim</b>: shots go where the crosshair is, right-click zooms, Esc frees the mouse. Guns stop vehicles and knock out gang members; bystanders always dive clear.</p>`,
       button: 'Leave',
       onAction: () => ui.hide(),
       onRender: panel => {
@@ -6311,6 +6470,7 @@
   function frame(now) {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw);
     last = now;
+    if (document.pointerLockElement && (!overlayEl.hidden || area || !view3d || mapOpen)) releaseAim();
     if (overlayEl.hidden && !mapOpen) update(dt);
     else if (live.on || pubOn()) updateOnline(dt);   // a menu open online: keep the others moving
     if (area && view3d) {
@@ -6349,7 +6509,7 @@
       <li><b>WASD</b> or arrows to walk or drive. <b>E</b> gets in or out of any car. <b>Space</b> is the handbrake for drifting.</li>
       <li>Walk into a marker to start a job: <b>💼 heists</b>, <b>🚕 taxi</b> shifts, <b>🍕 pizza</b> runs and the <b>🏁 street race</b>.</li>
       <li>Heists and reckless driving bring the police. The wanted scale runs to <b>8 stars</b>: past five, riot vans join the chase. The fence only pays once you've lost them, and getting <b>busted</b> costs you the loot and a fine.</li>
-      <li>Hit the yellow <b>ramps</b> fast for stunt cash, and hunt for 120 hidden <b>📦 packages</b> across the city. <b>M</b> shows the map, hold <b>C</b> to look behind you, and <b>V</b> switches between the 3D and Classic (top-down) views.</li>
+      <li>Hit the yellow <b>ramps</b> fast for stunt cash, and hunt for 120 hidden <b>📦 packages</b> across the city. <b>M</b> shows the map, hold <b>C</b> to look behind you, and <b>V</b> switches between the 3D and Classic (top-down) views. In 3D, click the view to <b>aim with the mouse</b> (WASD walks and strafes, right-click zooms, Esc frees the mouse).</li>
       <li>Spend your cash on cars at the <b>🚗 Dealer</b> and perks at the Hideout.</li>
       <li><b>Chases:</b> the police search where they last saw you. Stay out of sight till the search runs out, or reach a <b>🎨 Spray Shop</b> or <b>🚇 station</b> unseen. From 4 stars a chopper sweeps a spotlight: outrun it, hide under park trees, or shoot it until it pulls back. In a car, <b>X</b> or a click fires at police cars, the chopper and armored trucks.</li>
       <li><b>New:</b> <b>🗝️ Dot's Back Alley</b> hands out Shady Deliveries paid in cash, items and rep. <b>I</b> opens your pockets and stats, <b>1</b> to <b>6</b> use items, <b>G</b> picks up and throws cones, bins and crates. Cops now set roadblocks and spike strips, get out on foot, and the subway only runs once nobody's watching you.</li>
