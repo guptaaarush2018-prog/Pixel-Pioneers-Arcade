@@ -1271,3 +1271,13 @@ html.fluid .filters .chip[aria-pressed="true"] { background: transparent; border
 .flag-body p { margin: 0; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .flag-cta { margin-top: auto; font-weight: 700; color: var(--accent); font-size: 14px; }
 @media (max-width: 520px) { .flag-row { grid-template-columns: 1fr; } .flag-card { grid-template-columns: 1fr; } }
+
+/* hidden cheat codes */
+.cheat-flash { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: #000a; color: #ffc53d; padding: 10px 18px; border-radius: 8px; font-weight: 800; letter-spacing: 1px; z-index: 9999; animation: cheatpop 1.8s ease-out forwards; pointer-events: none; }
+@keyframes cheatpop { 0%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.8)} 15%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.05)} 85%{opacity:1} 100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(.9)} }
+body.godmode { filter: hue-rotate(180deg); }
+body.matrix { background: #000 !important; color: #0f0 !important; }
+body.rainbow { animation: rainbowbg 4s linear infinite; }
+@keyframes rainbowbg { 0%{filter:hue-rotate(0deg)} 100%{filter:hue-rotate(360deg)} }
+body.party { animation: partyshake .4s infinite; }
+@keyframes partyshake { 0%,100%{transform:translate(0,0)} 25%{transform:translate(1px,-1px)} 50%{transform:translate(-1px,1px)} 75%{transform:translate(1px,1px)} }

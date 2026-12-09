@@ -108,7 +108,7 @@ function load({ save = null, seed = 1, live = null, gl = false } = {}) {
   const names = Object.keys(ctx);
   // gl: also load gl3d.js (on the fake context) so the 3D drawing code can be run for crashes.
   // Its real matrix maths runs; the WebGL side is a stand-in that accepts every call.
-  const files = ['assets/js/gfx.js', ...(gl ? ['assets/js/gl3d.js'] : []), 'games/getaway-city/game.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
+  const files = ['assets/js/gfx.js', ...(gl ? ['assets/js/gl3d.js'] : []), 'games/getaway-city/expansion.js', 'games/getaway-city/casino.js', 'games/getaway-city/game.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
   if (gl) {
     ctx.__fakeG3 = () => { const hud = fakeCtx(), any = () => new Proxy(function () {}, { get: (t, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function* () {} : any()), apply: () => any() }); return new Proxy({}, { get: (t, k) => (k === 'hud' ? hud : k === 'then' ? undefined : any()) }); };
     files.splice(2, 0, 'GL3D.setup = () => window.__fakeG3();');

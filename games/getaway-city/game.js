@@ -47,15 +47,30 @@
     port: { id: 'port', name: 'Port Sol', seed: 20261205, pkgs: 60, ramps: 24, pkgName: 'seashell', pkgIcon: '🐚' },
     moon: { id: 'moon', name: 'the Moon', seed: 19690720, pkgs: 40, ramps: 36, pkgName: 'moon rock', pkgIcon: '🌑', noPolice: true, gravity: 0.3, park: 0.28 },
   };
+  const PLACES = GC_EXPANSION.PLACES;
+  for (const [id, x] of Object.entries(PLACES)) {
+    WORLDS[id] = { id, name: x.name, seed: x.seed, pkgs: x.moon ? 40 : 50, ramps: x.moon ? 34 : 24, pkgName: x.moon ? 'crystal' : 'souvenir', pkgIcon: x.moon ? '💠' : '🎁', noPolice: x.noPolice, gravity: x.gravity, park: x.park };
+  }
   const WORLD_ID = (() => { const raw = Arcade.load(SAVE_KEY, null); return raw && WORLDS[raw.world] ? raw.world : 'city'; })();
   const WD = WORLDS[WORLD_ID];
-  const ON_MOON = WORLD_ID === 'moon';
+  const X = PLACES[WORLD_ID];                   // an expansion place, or undefined for the first three
+  const ON_MOON = WORLD_ID === 'moon' || !!(X && X.moon);
+  const isMoon = id => id === 'moon' || !!(PLACES[id] && PLACES[id].moon);
+  // How each place looks and polices itself. The first three are set here, the rest in expansion.js.
+  const STYLE = X || {
+    city: { icon: '🌆', police: { name: 'Police', color: '#eceff1', speed: 1, count: 1, riot: 6, heli: 4, search: 1 }, props: 'hydrant', weather: 'showers', peds: 120 },
+    port: { icon: '🏝️', police: { name: 'Harbor Police', color: '#29b6f6', speed: 1, count: 1, riot: 6, heli: 4, search: 1 }, props: 'palm', weather: 'petals', peds: 110 },
+    moon: { icon: '🌑', police: { name: 'Lunar Security', color: '#eceff1', speed: 1, count: 1, riot: 6, heli: 4, search: 1 }, props: 'beacon', weather: 'stars', peds: 25 },
+  }[WORLD_ID];
+  const POLICE = STYLE.police;
   // Ground, water and sky colours per world (Classic view tiles and the 3D city mesh share them).
-  const THEME = {
+  const BASE_THEME = {
     city: { road: '#41474f', road3: [0.27, 0.29, 0.32], line: '#e8c547', curb: '#9aa0a6', walk: '#b9bec4', park: '#5fa35a', yard: '#79b26a', lot: '#4a5058', works: '#8e8a80', plaza: '#a3a8ae', path: '#d7c79e', pond: '#3d8fd1', rim: '#cfd8dc', sea: '#2f6f9f', quay: '#7d8288', drive: '#a8a8a8', fogDay: [0.6, 0.76, 0.92], fogNight: [0.05, 0.07, 0.17] },
     port: { road: '#4b4a52', road3: [0.3, 0.3, 0.33], line: '#fafafa', curb: '#c9b99a', walk: '#efe2c4', park: '#4caf50', yard: '#9ccc65', lot: '#5b5a60', works: '#9e8e7a', plaza: '#e6d3a8', path: '#f5deb3', pond: '#26c6da', rim: '#fff3e0', sea: '#1aa3c4', quay: '#d7c49e', drive: '#d8c8a8', fogDay: [0.66, 0.85, 0.95], fogNight: [0.06, 0.08, 0.2] },
     moon: { road: '#5d5f63', road3: [0.36, 0.37, 0.39], line: '#90caf9', curb: '#7d7f83', walk: '#9ea1a6', park: '#6e7075', yard: '#8a8c90', lot: '#54565a', works: '#76787c', plaza: '#8f9296', path: '#a7aaae', pond: '#3a3c40', rim: '#b0b3b8', sea: '#1b1c20', quay: '#606266', drive: '#8a8c90', fogDay: [0.02, 0.02, 0.05], fogNight: [0.02, 0.02, 0.05] },
   }[WORLD_ID];
+  const LOOK = X ? { ...{ road: '#41474f', road3: [0.27, 0.29, 0.32], line: '#e8c547', curb: '#9aa0a6', walk: '#b9bec4', park: '#5fa35a', yard: '#79b26a', lot: '#4a5058', works: '#8e8a80', plaza: '#a3a8ae', path: '#d7c79e', pond: '#3d8fd1', rim: '#cfd8dc', sea: '#2f6f9f', quay: '#7d8288', drive: '#a8a8a8' }, ...X.theme } : BASE_THEME;
+  const THEME = LOOK;
 
   const rng = Gfx.rng(WD.seed);
   const rr = (a, b) => a + rng() * (b - a);
@@ -97,7 +112,25 @@
     '9,8': { kind: 'police', name: 'Lunar Security', color: '#1e88e5', icon: '🛰️' },
     '4,12': { kind: 'race', name: 'Crater Rally', color: '#eeeeee', icon: '🏁' },
   };
-  const LANDMARKS = { city: CITY_LANDMARKS, port: PORT_LANDMARKS, moon: MOON_LANDMARKS }[WORLD_ID];
+  // Expansion places: the same kinds of landmark, dealt onto different blocks by each one's seed.
+  const SPOTS = ['2,2', '7,2', '12,2', '4,4', '10,4', '14,5', '2,6', '7,5', '12,7', '4,8', '9,8', '14,9', '1,10', '6,10', '11,10', '3,13', '8,12', '13,13', '1,14', '10,14', '6,14', '14,1', '1,1', '9,1', '5,1', '12,12', '3,11', '8,6'];
+  const dealt = (() => {
+    if (!X) return null;
+    const r = Gfx.rng(X.seed + 7), a = [...SPOTS];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  })();
+  // Heist numbers: the first nine are the originals, then each place's three in order.
+  const HEIST_BASE = {};
+  { let n = 9; for (const [id, x] of Object.entries(PLACES)) { HEIST_BASE[id] = n; n += x.heists.length; } }
+  const named = (kind, fallback) => (X && X.places[kind]) || fallback;
+  const baseLand = X && Object.fromEntries([
+    { kind: 'hideout', name: named('hideout', 'Hideout'), color: '#7c4dff', icon: '🏠' },
+    { kind: 'police', name: named('police', 'Police'), color: '#1e88e5', icon: ON_MOON ? '🛰️' : '🚓' },
+    { kind: 'race', name: `${X.name} Race`, color: '#eeeeee', icon: '🏁' },
+    ...X.heists.map((h, i) => ({ kind: 'heist', heist: HEIST_BASE[WORLD_ID] + i, name: h.name, color: '#ef5350', icon: h.icon })),
+  ].map((land, i) => [dealt[i], land]));
+  const LANDMARKS = baseLand || { city: CITY_LANDMARKS, port: PORT_LANDMARKS, moon: MOON_LANDMARKS }[WORLD_ID];
   // crack: seconds standing in the circle. alarm: stars when the alarm trips halfway through (0 =
   // silent). rest: minutes before the place can be hit again. Each heist needs the one before it.
   const HEISTS = [
@@ -112,6 +145,7 @@
     { name: 'Port Sol Mint', reward: 65000, stars: 6, crack: 15, alarm: 4, rest: 25, world: 'port' },
     { name: 'Tidewater Tower Penthouse', reward: 90000, stars: 8, crack: 18, alarm: 6, rest: 35, world: 'port' },
   ];
+  for (const [id, x] of Object.entries(PLACES)) HEISTS.push(...x.heists);
   const heistHere = i => (HEISTS[i].world || 'city') === WORLD_ID;
   const DROP_MIN = 1800;     // the fence's drop point is at least this far from the job
 
@@ -136,11 +170,18 @@
       suburb: ['#eeeeee', '#e0e0e0'],
       industrial: ['#90a4ae', '#78909c', '#9e9e9e', '#b0bec5'],
     },
-  }[WORLD_ID];
+  }[WORLD_ID] || X.palettes;
 
   function district(bx, by) {
     const d = Math.max(Math.abs(bx - CENTER), Math.abs(by - CENTER));
     if (ON_MOON) return d <= 1.5 ? 'downtown' : d <= 3.5 ? 'midtown' : 'industrial';
+    switch (X && X.layout) {
+      case 'strip': { const k = Math.abs(bx - CENTER); return k <= 1.5 ? 'downtown' : k <= 3.5 ? 'midtown' : 'suburb'; }
+      case 'coast': return by >= 13 ? 'industrial' : by >= 8 ? 'midtown' : by >= 6 && d <= 3 ? 'downtown' : 'suburb';
+      case 'dense': return d <= 3.5 ? 'downtown' : d <= 6 ? 'midtown' : 'suburb';
+      case 'sprawl': return d <= 2.5 ? 'midtown' : 'suburb';
+      case 'works': return bx <= 4 ? 'industrial' : d <= 2 ? 'downtown' : d <= 4.5 ? 'midtown' : 'suburb';
+    }
     if (WORLD_ID === 'port' && bx <= 3 && by <= 2) return 'industrial';
     if (WORLD_ID === 'city' && bx >= 11 && by <= 3) return 'industrial';
     if (d <= 2) return 'downtown';
@@ -218,6 +259,7 @@
   function makeBuilding(x1, y1, x2, y2, h, color, style) {
     // Low-slung modules on the Moon: nothing needs to be tall when there's no weather.
     if (ON_MOON) { h = Math.min(h, style === 'tower' || style === 'helipad' ? 90 : 50); if (style === 'garden') style = 'flat'; }
+    if (X && style !== 'house') h *= X.heights;
     return { x1, y1, x2, y2, h, color, style, roof: null };
   }
 
@@ -234,6 +276,15 @@
     g.strokeStyle = shade(b.color, -0.25);
     g.lineWidth = 3;
     g.strokeRect(1.5, 1.5, w - 3, h - 3);
+    const decorate = () => {
+      const k = STYLE.roof;
+      if (k === 'snow') { g.fillStyle = 'rgba(245,250,255,0.85)'; g.fillRect(3, 3, w - 6, h - 6); }
+      else if (k === 'neon' || k === 'marquee') { g.strokeStyle = k === 'neon' ? (b.x1 % 2 < 1 ? '#00e5ff' : '#ff4081') : '#ffd600'; g.lineWidth = 4; g.strokeRect(4, 4, w - 8, h - 8); }
+      else if (k === 'pagoda') for (let i = 0; i < 3; i++) { g.fillStyle = i % 2 ? '#c62828' : '#00695c'; g.fillRect(i * w * 0.14, i * h * 0.14, w - i * w * 0.28, h - i * h * 0.28); }
+      else if (k === 'chalet') { g.fillStyle = '#5d4037'; g.fillRect(2, 2, w / 2 - 2, h - 4); g.fillStyle = '#6d4c41'; g.fillRect(w / 2, 2, w / 2 - 2, h - 4); }
+      else if (k === 'smokestack') { g.fillStyle = '#3e2f2c'; g.beginPath(); g.arc(w * 0.25, h * 0.3, 9, 0, TAU); g.fill(); g.fillStyle = '#ff6d00'; g.beginPath(); g.arc(w * 0.25, h * 0.3, 4, 0, TAU); g.fill(); }
+      else if (k === 'dome') { const r2 = Math.min(w, h) * 0.34; g.fillStyle = '#b3e5fc'; g.beginPath(); g.arc(w / 2, h / 2, r2, 0, TAU); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(w / 2 - r2 * 0.3, h / 2 - r2 * 0.3, r2 * 0.3, 0, TAU); g.fill(); }
+    };
     if (b.style === 'house') {
       // Gable roof: two slopes and a ridge.
       g.fillStyle = shade(b.color, -0.15);
@@ -289,6 +340,7 @@
         g.fillText('$', w / 2, h / 2);
       }
     }
+    decorate();
     return c;
   }
 
@@ -338,7 +390,13 @@
     // Round the coast road, then a dash through the old town.
     port: [[14, 9], [14, 15], [8, 15], [8, 12], [2, 12], [2, 15], [0, 15], [0, 1], [5, 1], [5, 5], [10, 5], [10, 1], [15, 1], [15, 9]],
     moon: [[4, 13], [1, 13], [1, 8], [3, 8], [3, 3], [8, 3], [8, 1], [14, 1], [14, 7], [11, 7], [11, 12], [14, 12], [14, 15], [4, 15]],
-  }[WORLD_ID].map(([i, j]) => ({ x: roadC(i), y: roadC(j) }));
+  }[WORLD_ID]?.map(([i, j]) => ({ x: roadC(i), y: roadC(j) })) || (() => {
+    // Expansion places: a loop of their own, from their seed.
+    const r = Gfx.rng(X.seed + 3), n = k => k + Math.floor(r() * 3);
+    const a = n(1), b = n(6), c = n(11), d = n(1), e = n(6), f = n(11);
+    const loop = [[a, d], [b, d], [b, e], [c, e], [c, f], [b, f], [a, f], [a, e]];
+    return loop.map(([i, j]) => ({ x: roadC(X.seed % 2 ? i : N - i), y: roadC(j) }));
+  })();
   const raceLen = RACE.reduce((t, p, k) => t + dist(p, RACE[(k + 1) % RACE.length]), 0);
   const RACE_MEDALS = [raceLen / 360, raceLen / 300, raceLen / 240];      // gold, silver, bronze seconds
 
@@ -384,8 +442,28 @@
     ['5,7', { kind: 'courier', name: 'Lunar Post', color: '#8bc34a', icon: '📦' }],
     ['9,5', { kind: 'dealer', name: 'Rover Depot', color: '#ffb300', icon: '🚙' }],
   ];
-  const NEW_LANDMARKS = { city: CITY_EXTRA, port: PORT_EXTRA, moon: MOON_EXTRA }[WORLD_ID];
-  const NEW_COLORS = ON_MOON ? new Proxy({}, { get: () => '#cfd8dc' }) : { guns: '#5d4037', pawn: '#6a1b9a', courier: '#558b2f', tow: '#e65100', docks: '#607d8b', story: '#c62828', herald: '#455a64', metro: '#ad1457', fixer: '#4527a0', realty: '#00695c', ferry: '#0277bd', rocket: '#eceff1' };
+  const casinoMark = name => ({ kind: 'casino', name, color: '#ffd600', icon: '🎲' });
+  const airMark = name => ({ kind: 'airbase', name, color: '#b3e5fc', icon: '🛫' });
+  CITY_EXTRA.push(['6,6', casinoMark('Lucky Star Casino')], ['0,0', airMark('Getaway Airbase')]);
+  PORT_EXTRA.push(['8,8', casinoMark('Pearl Casino')], ['15,15', airMark('Port Sol Airbase')]);
+  const placeExtra = () => {
+    const cityKinds = [
+      ['paint', 'Spray Shop', '#26c6da', '🎨'], ['paint', 'Spray Shop', '#26c6da', '🎨'], ['dealer', 'Car Dealer', '#ffb300', '🚗'],
+      ['pizza', 'Food Run', '#ff7043', '🍕'], ['taxi', 'Taxi Stand', '#fdd835', '🚕'], ['guns', 'Bullseye Guns', '#8d6e63', '🔫'],
+      ['pawn', 'Pawn Shop', '#ab47bc', '💰'], ['courier', 'Parcel Office', '#8bc34a', '📦'], ['tow', 'Towing Yard', '#ff9800', '🛻'],
+      ['docks', 'Export Docks', '#29b6f6', '🚢'], ['metro', 'North Station', '#ec407a', '🚇'], ['metro', 'South Station', '#ec407a', '🚇'],
+      ['metro', 'East Station', '#ec407a', '🚇'], ['metro', 'West Station', '#ec407a', '🚇']];
+    const moonKinds = [['courier', 'Colony Post', '#8bc34a', '📦'], ['dealer', 'Rover Depot', '#ffb300', '🚙']];
+    const list = (ON_MOON ? moonKinds : cityKinds).map(([kind, name, color, icon]) => ({ kind, name, color, icon }));
+    list.push({ kind: 'story', name: named('story', 'Hangout'), color: '#ffca28', icon: STYLE.icon });
+    if (ON_MOON) list.push({ kind: 'rocket', name: 'Launch Pad', color: '#ff6e40', icon: '🚀' });
+    else list.push(airMark(`${X.name} Airbase`));
+    if (X.places.casino) list.push(casinoMark(X.places.casino));
+    const used = Object.keys(baseLand).length;
+    return list.map((land, i) => [dealt[used + i], land]);
+  };
+  const NEW_LANDMARKS = { city: CITY_EXTRA, port: PORT_EXTRA, moon: MOON_EXTRA }[WORLD_ID] || placeExtra();
+  const NEW_COLORS = ON_MOON ? new Proxy({}, { get: () => '#cfd8dc' }) : { guns: '#5d4037', pawn: '#6a1b9a', courier: '#558b2f', tow: '#e65100', docks: '#607d8b', story: '#c62828', herald: '#455a64', metro: '#ad1457', fixer: '#4527a0', realty: '#00695c', ferry: '#0277bd', rocket: '#eceff1', paint: '#00838f', dealer: '#f9a825', pizza: '#d84315', taxi: '#f9a825', casino: '#880e4f', airbase: '#546e7a' };
   for (const [key, land] of NEW_LANDMARKS) {
     const [bx, by] = key.split(',').map(Number);
     let blk = blocks[bx][by];
@@ -395,7 +473,7 @@
     const IN = 26;
     blk.land = land;
     if (!keepLot) {
-      blk.buildings = [makeBuilding(blk.x1 + IN, blk.y1 + IN, blk.x2 - IN, blk.y2 - 150, land.kind === 'metro' ? 34 : land.kind === 'herald' ? 120 : land.kind === 'rocket' ? 150 : 56, NEW_COLORS[land.kind], land.kind === 'docks' ? 'warehouse' : 'flat')];
+      blk.buildings = [makeBuilding(blk.x1 + IN, blk.y1 + IN, blk.x2 - IN, blk.y2 - 150, land.kind === 'metro' ? 34 : land.kind === 'herald' ? 120 : land.kind === 'rocket' ? 150 : land.kind === 'casino' ? 130 : 56, NEW_COLORS[land.kind], land.kind === 'docks' ? 'warehouse' : 'flat')];
       blk.trees = [];
     }
     blk.forecourt = true;
@@ -404,6 +482,41 @@
   // A package that ended up inside a new building moves out to its forecourt.
   for (const p of packages) if (inBuilding(p.x, p.y, 4)) p.y = blockAt(p.x, p.y).y2 - 14;
   const stations = markers.filter(m => m.kind === 'metro');
+
+  // Street furniture along the sidewalks, in each place's own style. Scenery only: you drive through.
+  const scenery = [];
+  {
+    const prng = Gfx.rng(WD.seed + 11);
+    for (const blk of allBlocks) {
+      for (let k = 0; k < 6; k++) {
+        const side = Math.floor(prng() * 4), f = 0.08 + prng() * 0.84, kind = prng() < 0.65 ? STYLE.props : ON_MOON ? 'beacon' : prng() < 0.5 ? 'bench' : 'cart';
+        const x = side === 1 ? blk.x2 - 10 : side === 3 ? blk.x1 + 10 : blk.x1 + B * f;
+        const y = side === 0 ? blk.y1 + 10 : side === 2 ? blk.y2 - 10 : blk.y1 + B * f;
+        scenery.push({ x, y, kind, v: prng() });
+      }
+    }
+  }
+  // Each prop as a few boxes: [half width, bottom, top, colour, glows].
+  const SCENERY = {
+    hydrant: () => [[2.5, 0, 8, '#e53935'], [3.5, 5, 7, '#e53935']],
+    bench: () => [[7, 3, 5, '#8d6e63'], [2, 0, 3, '#455a64']],
+    cart: q => [[7, 2, 11, '#eceff1'], [10, 20, 23, q.v < 0.5 ? '#ef5350' : '#42a5f5'], [1, 11, 20, '#546e7a']],
+    palm: () => [[1.8, 0, 34, '#8d6e63'], [13, 34, 37, '#43a047'], [6, 37, 41, '#66bb6a']],
+    pine: () => [[2, 0, 8, '#6d4c41'], [10, 8, 18, '#2e5d3a'], [7, 18, 27, '#356b43'], [4, 27, 34, '#e8f1f8']],
+    holo: q => [[1.2, 0, 16, '#37474f'], [8, 16, 30, q.v < 0.5 ? '#00e5ff' : '#ff4081', true]],
+    reeds: () => [[1, 0, 14, '#7d8b3a'], [4, 0, 9, '#9aa84a']],
+    rock: q => [[5 + q.v * 4, 0, 7, '#3a3032'], [3, 7, 9, '#ff6d00', true]],
+    lantern: () => [[1.2, 0, 24, '#5d4037'], [5, 24, 33, '#ff5252', true]],
+    barrel: q => [[4.5, 0, 12, q.v < 0.5 ? '#8d4a3a' : '#4a6a5a'], [5, 5, 7, '#37474f']],
+    beacon: () => [[1, 0, 18, '#90a4ae'], [2.5, 18, 23, '#80d8ff', true]],
+    crystal: q => [[3, 0, 10 + q.v * 14, '#81d4fa', true], [6, 0, 5, '#b3e5fc']],
+  };
+  function drawScenery(q) {
+    for (const [hw, , top, color] of SCENERY[q.kind](q)) {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(q.x, q.y - Math.min(10, top * 0.2), Math.min(11, hw), 0, TAU); ctx.fill();
+    }
+  }
 
   // Doors: every suburb house can be burgled, and some midtown shops can be held up. Walking into
   // a door takes you inside (a separate area: the city stops while you're in there).
@@ -445,8 +558,13 @@
     rover: { name: 'Moon Rover', price: 0, accel: 360, max: 400, grip: 6, turn: 2.7, hp: 260, mass: 1.6, len: 44, wid: 30, colors: ['#eceff1', '#ffb300', '#90caf9'], hidden: true },
     riot: { name: 'Riot Van', price: 0, accel: 380, max: 410, grip: 8, turn: 2.2, hp: 400, mass: 2.8, len: 52, wid: 26, colors: ['#263238'], hidden: true },
   };
-  const TRAFFIC = ON_MOON ? ['rover'] : WORLD_ID === 'port' ? ['compact', 'compact', 'sports', 'sedan', 'van', 'taxi', 'beast', 'compact'] : ['compact', 'compact', 'sedan', 'sedan', 'van', 'taxi', 'muscle', 'sports'];
+  Object.assign(CARS, GC_EXPANSION.CARS);
+  // Which cars this place's dealer sells.
+  const sellsHere = id => !CARS[id].extra || CARS[id].everywhere || (STYLE.special || []).includes(id);
+  const TRAFFIC = X ? X.traffic : ON_MOON ? ['rover'] : WORLD_ID === 'port' ? ['compact', 'compact', 'sports', 'sedan', 'van', 'taxi', 'beast', 'compact'] : ['compact', 'compact', 'sedan', 'sedan', 'van', 'taxi', 'muscle', 'sports'];
 
+  // Panels on a police car contrast with its paint, so dark forces still read as police.
+  const copTrim = color => (parseInt(color.slice(1, 3), 16) + parseInt(color.slice(3, 5), 16) + parseInt(color.slice(5, 7), 16) < 300 ? '#eceff1' : '#263238');
   const spriteCache = new Map();
   function carSprite(type, color) {
     const key = type + color;
@@ -462,7 +580,8 @@
       c.fillStyle = bg;
       Gfx.roundRect(c, 1, 1, L - 2, Wd - 2, 5); c.fill();
       // Cabin and glass.
-      const cabX = type === 'van' ? L * 0.55 : L * 0.3, cabW = type === 'van' ? L * 0.3 : L * 0.42;
+      const boxy = type === 'van' || T.shape === 'van';
+      const cabX = boxy ? L * 0.55 : L * 0.3, cabW = boxy ? L * 0.3 : L * 0.42;
       c.fillStyle = '#263238';
       Gfx.roundRect(c, cabX, 3, cabW, Wd - 6, 4); c.fill();
       c.fillStyle = '#80cbc4';
@@ -485,10 +604,10 @@
         for (let k = 0; k < 4; k++) c.fillRect(4 + k * 8, Wd / 2 - 1, 4, 2);
       }
       if (type === 'police') {
-        c.fillStyle = '#263238';
+        c.fillStyle = copTrim(color);
         c.fillRect(2, 1, cabX - 4, Wd - 2);
         c.fillRect(cabX + cabW + 1, 1, L - cabX - cabW - 4, Wd - 2);
-        c.fillStyle = '#eceff1';
+        c.fillStyle = copTrim(color) === '#eceff1' ? '#ffca28' : '#eceff1';
         c.fillRect(cabX + cabW / 2 - 3, 2, 6, Wd - 4);
       }
       if (type === 'armored') {
@@ -507,7 +626,7 @@
         c.fillRect(2, Wd / 2 - 3, cabX - 2, 2); c.fillRect(2, Wd / 2 + 1, cabX - 2, 2);
         c.fillRect(cabX + cabW, Wd / 2 - 3, L - cabX - cabW - 2, 2); c.fillRect(cabX + cabW, Wd / 2 + 1, L - cabX - cabW - 2, 2);
       }
-      if (type === 'beast' || type === 'rover') {
+      if (type === 'beast' || type === 'rover' || T.shape === 'beast') {
         c.fillStyle = '#212121';
         for (const [x, y] of [[6, -2], [L - 14, -2], [6, Wd - 2], [L - 14, Wd - 2]]) c.fillRect(x, y, 9, 4);
       }
@@ -521,7 +640,7 @@
   function makeCar(type, x, y, a, role, color) {
     const T = CARS[type];
     const car = {
-      nid: ++carSeq, type, T, x, y, a, vx: 0, vy: 0, z: 0, vz: 0, role, color: color || T.colors[Math.floor(Math.random() * T.colors.length)],
+      nid: ++carSeq, type, T, x, y, a, vx: 0, vy: 0, z: 0, vz: 0, role, color: color || (type === 'police' ? POLICE.color : null) || T.colors[Math.floor(Math.random() * T.colors.length)],
       hp: T.hp, broken: false, smokeT: 0, stuck: 0, ai: null, siren: 0, honk: 0, flash: 0,
     };
     cars.push(car);
@@ -541,7 +660,7 @@
       inv: {}, stats: { speed: 0, strength: 0, stamina: 0, toughness: 0 }, statPts: 0, rep: 0, shady: 0, shadyHot: 0,
       // Act 2: which world you're in, where you arrived, each other world's own collections (wx),
       // properties you own and the income waiting in their till, and online PvP.
-      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0 };
+      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0, visited: [], mods: {}, casinoWon: 0 };
   }
   // Packages and stunt jumps belong to a world. Away from the city, s.pkgs and s.stunts point at
   // that world's own lists (in s.wx) and the city's are kept aside, then put back for saving.
@@ -558,6 +677,9 @@
     if (!s.props || typeof s.props !== 'object') s.props = {};
     if (!s.wx || typeof s.wx !== 'object') s.wx = {};
     s.world = WORLD_ID;
+    if (!Array.isArray(s.visited)) s.visited = [];
+    if (!s.visited.includes(WORLD_ID)) s.visited.push(WORLD_ID);
+    if (!s.mods || typeof s.mods !== 'object') s.mods = {};
     if (WORLD_ID !== 'city') {
       const w = s.wx[WORLD_ID] = s.wx[WORLD_ID] || { pkgs: [], stunts: [] };
       cityKeep = { pkgs: s.pkgs, stunts: s.stunts };
@@ -635,7 +757,7 @@
   let unseenT = 0, roadblockT = 0;
   let time = 0, dayT = 0.3, mapOpen = false, inMarker = null;
   // How long you have to stay out of sight to shake them: 10.5 s at one star, 28 s at eight.
-  const searchNeed = () => 8 + stars * 2.5;
+  const searchNeed = () => (8 + stars * 2.5) * POLICE.search;
   // Seconds of a cop on you before you're busted: Toughness adds to it.
   const bustNeed = () => 2.2 + stat('toughness') * 0.3;
   const HELI_HP = 260, HELI_SPEED = 300, HELI_BEAM = 150;
@@ -731,7 +853,7 @@
   // the place they last saw you (they don't know where you've gone).
   function spawnCop() {
     const near = stars >= 6 ? 520 : 650;
-    const type = stars >= 6 && Math.random() < Math.min(0.45, (stars - 5) * 0.15) ? 'riot' : 'police';
+    const type = stars >= POLICE.riot && Math.random() < Math.min(0.45, (stars - POLICE.riot + 1) * 0.15) ? 'riot' : 'police';
     const aim = seen || !stars ? player : lastSeen;
     let best = null, bd = Infinity;
     for (let tries = 0; tries < 24; tries++) {
@@ -847,6 +969,7 @@
       car.hp = 0;
       car.broken = true;
       for (let i = 0; i < 26; i++) fx.emit({ x: car.x, y: car.y, vx: Gfx.rand(-160, 160), vy: Gfx.rand(-160, 160), drag: 2, life: Gfx.rand(0.5, 1), size: Gfx.rand(3, 6), color: Gfx.rand() < 0.5 ? '#ff9800' : '#616161', shape: 'square', spin: 5 });
+      boom(car.x, car.y, 70);
       shake.add(0.5);
       sfx.crash(400);
       queueFx(1, car.x, car.y);
@@ -924,7 +1047,7 @@
   // ---------- Driving ----------
 
   function drive(car, throttle, steer, brake, nitro, dt) {
-    const T = car.T, mul = (car === player.car ? engineMul() * (buffOn('foam') ? 1.12 : 1) : car.role === 'cop' ? 1 + stars * 0.035 : 1) * (car.flat ? 0.6 : 1);
+    const T = car.T, mul = (car === player.car ? engineMul() * (buffOn('foam') ? 1.12 : 1) : car.role === 'cop' ? (1 + stars * 0.035) * POLICE.speed : 1) * (car.flat ? 0.6 : 1);
     const nitroOn = nitro && car === player.car && player.nitro > 0 && throttle > 0;
     const max = T.max * mul * (nitroOn ? 1.35 : 1), accel = T.accel * mul * (nitroOn ? 1.9 : 1);
     const fx_ = Math.cos(car.a), fy = Math.sin(car.a), rx = -fy, ry = fx_;
@@ -937,12 +1060,16 @@
       else if (throttle < 0) vF += (vF > 0 ? -T.accel * 2.2 : vF > -max * 0.4 ? -accel * 0.6 : 0) * -throttle * dt * (vF > 0 ? 1 : 1);
       else vF *= Math.exp(-0.9 * dt);
       vF *= Math.exp(-0.15 * dt);
-      const grip = T.grip * (brake ? 0.18 : 1) * (car.flat ? 0.65 : 1) * (car === player.car && buffOn('foam') ? 1.3 : 1);
+      const grip = T.grip * (STYLE.grip || 1) * (brake ? 0.18 : 1) * (car.flat ? 0.65 : 1) * (car === player.car && buffOn('foam') ? 1.3 : 1);
       vR *= Math.exp(-grip * dt);
       if (brake) vF *= Math.exp(-1.2 * dt);
       const turn = T.turn * (brake ? 1.35 : 1) * clamp(Math.abs(vF) / 110, 0, 1) * Math.sign(vF);
       car.a += steer * turn * dt;
       // Tyre smoke when sliding.
+      if (Math.abs(vR) > 110 && !car.broken) {
+        skids.push({ x: car.x - fx_ * car.T.len * 0.3, y: car.y - fy * car.T.len * 0.3, a: car.a });
+        if (skids.length > 260) skids.shift();
+      }
       if (Math.abs(vR) > 140 && Gfx.rand() < dt * 30) fx.emit({ x: car.x - fx_ * 14, y: car.y - fy * 14, vx: Gfx.rand(-20, 20), vy: Gfx.rand(-20, 20), life: 0.7, size: 4, grow: 10, color: 'rgba(220,220,220,0.35)' });
     }
     car.vx = fx_ * vF + rx * vR;
@@ -1122,11 +1249,22 @@
     if (m.kind === 'courier' || m.kind === 'tow' || m.kind === 'boost') return updateJob(dt);
     if (m.kind === 'heist') {
       if (m.stage === 'crack') {
-        const d = Math.hypot(here.x - m.target.x, here.y - m.target.y);
+        const at = m.at || m.target;
+        const d = Math.hypot(here.x - at.x, here.y - at.y);
         if (d < 46 && slow) {
           m.crack += dt;
+          if (m.h.twist === 'multi') {
+            // Three locks: after each third, the next one is round the other side.
+            const k = Math.min(2, Math.floor(m.crack / (m.h.crack / 3)));
+            if (k !== (m.lock || 0)) {
+              m.lock = k;
+              m.at = { x: m.target.x + (k === 1 ? -130 : 130), y: m.target.y };
+              say(`Lock ${k} of 3 open`, 'Move to the next red ring', 1.8, '#ffd54f');
+              return;
+            }
+          }
           if (Gfx.rand() < dt * 10) Arcade.tone({ freq: 1200 + m.crack * 100, dur: 0.03, type: 'square', vol: 0.02 });
-          if (m.h.alarm && !m.alarmed && m.crack >= m.h.crack / 2) {
+          if (m.h.alarm && !m.alarmed && m.crack >= (m.h.twist === 'hot' ? 0 : m.h.crack / 2)) {
             m.alarmed = true;
             addStars(m.h.alarm, 'ALARM!');
             reportCrime('alarm', m.target.name);
@@ -1136,6 +1274,8 @@
           if (m.crack >= m.h.crack) {
             m.stage = 'escape';
             m.drop = randomSidewalk(DROP_MIN, 3400, m.target);
+            m.left = m.h.twist === 'timed' ? 100 : 0;
+            m.worst = 1;
             s.heistNext[m.idx] = Date.now() + m.h.rest * 60000;
             addStars(m.h.stars);
             reportCrime('heist', m.target.name);
@@ -1143,19 +1283,25 @@
             sfx.good();
             for (let k = 0; k < m.h.stars * 2; k++) spawnCop();
           }
-        } else m.crack = Math.max(0, m.crack - dt * 0.5);
+        } else if (m.h.twist !== 'multi') m.crack = Math.max(0, m.crack - dt * 0.5);
+      } else if (m.left && (m.left -= dt) <= 0) {
+        return failMission('The fence gave up waiting');
+      } else if ((pc && (m.worst = Math.min(m.worst, pc.hp / pc.T.hp))) < 0) {
+        return;
       } else if (Math.hypot(here.x - m.drop.x, here.y - m.drop.y) < 50 && slow) {
         if (stars > 0) {
           if (!m.warned) { say('The fence won\'t show with cops after you', 'Lose your wanted level first', 2.2, '#ff8a80'); m.warned = true; }
         } else {
-          earn(m.h.reward, m.drop.x, m.drop.y - 50, m.h.name);
+          const pay = Math.round(m.h.reward * (m.h.twist === 'clean' ? 0.5 + 0.5 * m.worst : 1));
+          earn(pay, m.drop.x, m.drop.y - 50, m.h.name);
           s.heists++;
           s.heistDone[m.idx] = (s.heistDone[m.idx] || 0) + 1;
           Arcade.flag('getaway-heist');
           if (m.idx === 3) Arcade.flag('getaway-bank');
-          say('Heist complete!', `The fence paid ${money(m.h.reward)}`, 3, '#9be37a');
+          say('Heist complete!', `The fence paid ${money(pay)}`, 3, '#9be37a');
           sfx.good();
-          mission = null;
+          mission = m.resume || null;
+          if (m.resume) nextStep();
           persist();
         }
       } else if (m.warned) m.warned = false;
@@ -1235,7 +1381,7 @@
   function missionTarget() {
     const m = mission;
     if (!m) return null;
-    if (m.kind === 'heist') return m.stage === 'crack' ? { x: m.target.x, y: m.target.y, color: '#ff5252' } : { x: m.drop.x, y: m.drop.y, color: '#b388ff' };
+    if (m.kind === 'heist') return m.stage === 'crack' ? { x: (m.at || m.target).x, y: (m.at || m.target).y, color: '#ff5252' } : { x: m.drop.x, y: m.drop.y, color: '#b388ff' };
     if (m.kind === 'taxi') return { ...(m.stage === 'pickup' ? m.pick : m.drop), color: '#fdd835' };
     if (m.kind === 'pizza') return { ...m.drops[m.done], color: '#ff7043' };
     if (m.kind === 'race') return { ...RACE[m.cp % RACE.length], color: '#ffffff' };
@@ -1258,6 +1404,7 @@
       if (stars) return seen ? 'Lose the cops: break their line of sight' : 'Stay hidden till they give up, or reach a 🎨 Spray Shop or 🚇 station';
       return drops.length ? '💰 Grab the cash bags!' : armored && !armored.broken && s.gun ? '💰 An armored truck is out: shoot it to a stop' : '';
     }
+    if (m.kind === 'heist' && m.left && m.stage === 'escape') return `${stars ? 'Lose the cops, then reach' : 'Reach'} the drop · ${Math.ceil(m.left)} s`;
     if (m.kind === 'heist') return m.stage === 'crack' ? `Crack the ${m.h.name}: stay in the circle` : stars ? `Lose the cops (${'★'.repeat(stars)}), then get the loot to the drop` : 'Get the loot to the purple drop point';
     if (m.kind === 'taxi') return `${m.stage === 'pickup' ? 'Pick up the passenger' : 'Drop them off'} · ${Math.ceil(m.timer)} s · fares ${m.fares}`;
     if (m.kind === 'pizza') return `Deliver pizza ${m.done + 1}/${m.drops.length} · ${Math.ceil(m.timer)} s`;
@@ -1322,7 +1469,7 @@
   }
   function buyCar(id) {
     const T = CARS[id];
-    if (!T || T.hidden || s.owned.includes(id) || s.cash < T.price) return false;
+    if (!T || T.hidden || !sellsHere(id) || s.owned.includes(id) || s.cash < T.price) return false;
     s.cash -= T.price;
     s.owned.push(id);
     if (id === 'super') Arcade.flag('getaway-super');
@@ -1333,7 +1480,7 @@
     return true;
   }
   function dealerPanel() {
-    const rows = Object.entries(CARS).filter(([, T]) => !T.hidden && T.price > 0).map(([id, T]) => {
+    const rows = Object.entries(CARS).filter(([id, T]) => !T.hidden && T.price > 0 && sellsHere(id)).map(([id, T]) => {
       const own = s.owned.includes(id);
       return `<div class="gc-row"><span class="gc-ico">🏎️</span><span class="gc-info"><b>${T.name}</b><small>Top speed ${T.max} · accel ${T.accel} · grip ${T.grip} · toughness ${T.hp}</small></span>
         <button class="btn gc-buy" type="button" data-buy="${id}" ${own || s.cash < T.price ? 'disabled' : ''}>${own ? 'Owned' : money(T.price)}</button></div>`;
@@ -1353,7 +1500,7 @@
         const wait = (s.heistNext[m.heist] || 0) - Date.now();
         if (locked) return { title: `💼 ${h.name}`, html: `<p>Pull off the ${prev.name} first to be trusted with this one.</p>`, ok: false };
         if (wait > 0) return { title: `💼 ${h.name}`, html: `<p>Security is still on high alert after your last visit. Come back in <b>${Math.floor(Math.ceil(wait / 1000) / 60)}:${String(Math.ceil(wait / 1000) % 60).padStart(2, '0')}</b>.</p>`, ok: false };
-        return { title: `💼 ${h.name}`, html: `<p>Stand in the circle for ${h.crack} seconds to crack it${h.alarm ? `; the alarm trips halfway and brings <b>${'★'.repeat(h.alarm)}</b>` : ''}. Then escape <b>${'★'.repeat(h.stars)}</b>, lose every cop, and meet the fence at a drop point across town.</p><p class="gc-cash">${money(h.reward)}</p>`, ok: true };
+        return { title: `💼 ${h.name}`, html: `${h.twist ? `<p style="color:#ffd54f">${GC_EXPANSION.TWIST_TEXT[h.twist]}</p>` : ''}<p>Stand in the circle for ${h.crack} seconds to crack it${h.alarm ? `; the alarm trips halfway and brings <b>${'★'.repeat(h.alarm)}</b>` : ''}. Then escape <b>${'★'.repeat(h.stars)}</b>, lose every cop, and meet the fence at a drop point across town.</p><p class="gc-cash">${money(h.reward)}</p>`, ok: true };
       },
       taxi: () => ({ title: '🚕 Taxi shift', html: '<p>Pick up passengers and drive them across town before the meter runs out. Fast, careful driving earns tips. The shift goes on until you miss one.</p>', ok: true }),
       pizza: () => ({ title: '🍕 Pizza run', html: '<p>Four hot pizzas, 100 seconds. Every second left over is a bonus.</p>', ok: true }),
@@ -1466,7 +1613,7 @@
 
   // ---------- Progress: everything there is to finish ----------
   function progressList() {
-    const buyable = Object.keys(CARS).filter(id => !CARS[id].hidden && CARS[id].price > 0);
+    const buyable = Object.keys(CARS).filter(id => !CARS[id].hidden && !CARS[id].extra && CARS[id].price > 0);
     const jobs = [['Taxi: 10 fares', (s.fares || 0) >= 10], ['Pizza run', (s.deliveries || 0) > 0], ['Street race gold', s.raceMedal === 0], ['Courier run', (s.couriers || 0) > 0], ['Tow shift', (s.tows || 0) > 0],
       ['Boost a car', (s.boosts || 0) > 0], ['Burgle a house', (s.burgles || 0) > 0], ['Hold up a shop', (s.holdups || 0) > 0], ['Rob an armored truck', (s.trucks || 0) > 0], ['Shady delivery', (s.shady || 0) > 0]];
     return [
@@ -1474,7 +1621,7 @@
       { icon: '💼', label: 'Heists', have: HEISTS.filter((h, i) => !h.world && s.heistDone[i] > 0).length, need: HEISTS.filter(h => !h.world).length },
       { icon: '🚗', label: 'Cars', have: buyable.filter(id => s.owned.includes(id)).length, need: buyable.length },
       { icon: '⚙️', label: 'Perks maxed', have: PERKS.filter(p => s.perks[p.id] >= p.costs.length).length, need: PERKS.length },
-      { icon: '🔫', label: 'Guns', have: Object.keys(GUNS).filter(id => (s.guns || {})[id] !== undefined).length, need: Object.keys(GUNS).length },
+      { icon: '🔫', label: 'Guns', have: Object.keys(GUNS).filter(id => !GUNS[id].extra && (s.guns || {})[id] !== undefined).length, need: Object.keys(GUNS).filter(id => !GUNS[id].extra).length },
       { icon: '🧰', label: 'Jobs', have: jobs.filter(j => j[1]).length, need: jobs.length, todo: jobs.filter(j => !j[1]).map(j => j[0]) },
       { icon: '📦', label: 'Packages', have: s.pkgs.length, need: packages.length },
       { icon: '🦘', label: 'Stunt jumps', have: s.stunts.length, need: ramps.length },
@@ -1483,9 +1630,9 @@
   // Port Sol and the Moon have checklists of their own.
   function worldProgress() {
     const ids = HEISTS.map((h, i) => i).filter(heistHere);
-    const story = STORY.map((c, i) => i).filter(i => (STORY[i].world || 'city') === WORLD_ID);
+    const story = LOCAL_STORY ? [] : STORY.map((c, i) => i).filter(i => (STORY[i].world || 'city') === WORLD_ID);
     const L = [
-      { icon: '📖', label: 'Story chapters', have: story.filter(i => (s.story || 0) > i).length, need: story.length },
+      { icon: '📖', label: 'Story chapters', have: LOCAL_STORY ? s.wx[WORLD_ID].story || 0 : story.filter(i => (s.story || 0) > i).length, need: LOCAL_STORY ? LOCAL_STORY.length : story.length },
       { icon: WD.pkgIcon, label: WD.pkgName[0].toUpperCase() + WD.pkgName.slice(1) + 's', have: s.pkgs.length, need: packages.length },
       { icon: '🦘', label: 'Stunt jumps', have: s.stunts.length, need: ramps.length },
       { icon: '🏁', label: 'Race finished', have: (raceRec().raceBest ? 1 : 0), need: 1 },
@@ -1508,7 +1655,12 @@
   function pause() {
     if (!overlayEl.hidden) return;
     persist();
-    ui.show({ title: 'Paused', html: `<p>${money(s.cash)} · lifetime ${money(s.lifetime)}</p>${progressHtml()}${live.on ? '<p class="muted-note">Your friend keeps playing while you\'re paused.</p>' : ''}${onlineHtml()}`, button: 'Resume', onAction: () => ui.hide(), onRender: p => { viewButton(p, () => { ui.hide(); pause(); }); wireOnline(p, () => { ui.hide(); pause(); }); } });
+    ui.show({ title: 'Paused', html: `<p>${money(s.cash)} · lifetime ${money(s.lifetime)}</p>${progressHtml()}${live.on ? '<p class="muted-note">Your friend keeps playing while you\'re paused.</p>' : ''}${onlineHtml()}`, button: 'Resume', onAction: () => ui.hide(), onRender: p => {
+      viewButton(p, () => { ui.hide(); pause(); });
+      wireOnline(p, () => { ui.hide(); pause(); });
+      p.insertAdjacentHTML('beforeend', '<div class="menu" style="margin-top:8px"><button class="btn secondary" type="button" data-world>World map</button></div>');
+      p.querySelector('[data-world]')?.addEventListener('click', () => worldMapPanel(null));
+    } });
   }
   Arcade.onBlur(pause);
 
@@ -1724,15 +1876,15 @@
       if ((d > (view3d ? 1700 : 1500) && !keepOwned) || (c.role === 'leaving' && d > 700) || (c.role === 'wreck' && d > 1000)) cars.splice(i, 1);
     }
     const traffic = cars.filter(c => c.role === 'traffic').length;
-    if (traffic < (view3d ? 34 : 44) * (mission && mission.kind === 'race' ? 0.45 : 1) * (ON_MOON ? 0.25 : 1)) spawnTraffic();
+    if (traffic < (view3d ? 42 : 54) * (mission && mission.kind === 'race' ? 0.4 : 1) * (ON_MOON ? 0.25 : 1)) spawnTraffic();
     const cops = cars.filter(c => c.role === 'cop').length;
     copCool = stars ? Math.max(0, copCool - dt) : 0;
-    if (cops < [0, 1, 2, 3, 4, 6, 8, 10, 12][stars] && copCool <= 0 && Math.random() < dt * 1.5) spawnCop();
+    if (cops < Math.ceil([0, 1, 2, 3, 4, 6, 8, 10, 12][stars] * POLICE.count) && copCool <= 0 && Math.random() < dt * 1.5) spawnCop();
     updateArmored(dt);
   }
 
   function updatePeds(dt) {
-    while (peds.length < (ON_MOON ? 18 : 70)) { const n = peds.length; spawnPed(); if (peds.length === n) break; }
+    while (peds.length < STYLE.peds) { const n = peds.length; spawnPed(); if (peds.length === n) break; }
     for (let i = peds.length - 1; i >= 0; i--) {
       const p = peds[i];
       p.step += dt * 8;
@@ -1780,14 +1932,14 @@
   }
   function updateHeli(dt) {
     heliCool = Math.max(0, heliCool - dt);
-    if (stars >= 4 && !heli && heliCool <= 0) {
+    if (stars >= POLICE.heli && !heli && heliCool <= 0) {
       // It flies in from the edge of the screen, toward the last sighting.
       const a = Math.random() * TAU;
       heli = { x: lastSeen.x + Math.cos(a) * 700, y: lastSeen.y + Math.sin(a) * 700, a: 0, hp: HELI_HP, flash: 0 };
       heli.sx = heli.x; heli.sy = heli.y;
     }
     if (!heli) return false;
-    if (stars < 4) { heli = null; return false; }
+    if (stars < POLICE.heli) { heli = null; return false; }
     // The beam heads for you while you're seen, and sweeps a widening circle when you're not.
     let tx, ty;
     if (seen) { tx = player.x; ty = player.y; }
@@ -1845,7 +1997,7 @@
       if (s.pkgs.includes(p.id)) continue;
       if (Math.hypot(p.x - here.x, p.y - here.y) < 26) {
         s.pkgs.push(p.id);
-        earn(ON_MOON ? 600 : WORLD_ID === 'port' ? 400 : 250, p.x, p.y - 30, `${WD.pkgIcon} ${s.pkgs.length}/${packages.length}`);
+        earn(ON_MOON ? 600 : WORLD_ID === 'city' ? 250 : 400, p.x, p.y - 30, `${WD.pkgIcon} ${s.pkgs.length}/${packages.length}`);
         sfx.pickup();
         if (s.pkgs.length >= 20) Arcade.flag('getaway-packages');
         if (s.pkgs.length === packages.length) { earn(10000, p.x, p.y - 60, 'FOUND THEM ALL'); say(`Every ${WD.pkgName} found!`, '+$10,000', 3, '#ffd54f'); }
@@ -1882,6 +2034,8 @@
         else if (player.car && (player.car.hp < player.car.T.hp || player.car.flat)) { player.car.hp = player.car.T.hp; player.car.flat = false; say('Car fixed up', 'Free when you are not wanted', 1.6, '#80deea'); }
       } else if (on.kind === 'dealer') { if (player.car) player.car.vx = player.car.vy = 0; dealerPanel(); }
       else if (on.kind === 'police' || on.kind === 'herald') { /* nothing to do here */ }
+      else if (on.kind === 'casino') { if (player.car) player.car.vx = player.car.vy = 0; openCasino(on); }
+      else if (on.kind === 'airbase') { if (player.car) player.car.vx = player.car.vy = 0; worldMapPanel('airbase'); }
       else if (on.kind === 'guns') { if (player.car) player.car.vx = player.car.vy = 0; gunPanel(); }
       else if (on.kind === 'pawn') { if (player.car) player.car.vx = player.car.vy = 0; pawnPanel(); }
       else if (on.kind === 'metro') {
@@ -2192,11 +2346,69 @@
     Gfx.text(ctx, m.name, m.x, m.y + 44, { size: 12, color: '#fff', width: 3 });
   }
 
+  // ---------- Effects: explosions, skid marks, weather and screen polish ----------
+  const skids = [];
+  let flashT = 0;
+  function boom(x, y, size) {
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * TAU, v = Math.random() * size * 2.4;
+      fx.emit({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.5, life: 0.35 + Math.random() * 0.5, size: 4 + Math.random() * 5, grow: 8, color: ['#ffeb3b', '#ff9800', '#ff5722', 'rgba(70,70,70,0.6)'][i % 4] });
+    }
+    if (Math.hypot(x - player.x, y - player.y) < 400) flashT = Math.min(0.25, size / 600);
+  }
+  // Weather lives on the screen, worked out from the clock, so it costs nothing to keep.
+  const WEATHER = {
+    rain: { n: 130, color: 'rgba(170,200,255,0.5)', vx: -90, vy: 760, len: 14 },
+    snow: { n: 120, color: 'rgba(255,255,255,0.85)', vx: 18, vy: 60, r: 2.2, sway: 18 },
+    dust: { n: 70, color: 'rgba(240,200,130,0.4)', vx: 190, vy: 12, r: 1.8, sway: 6 },
+    embers: { n: 60, color: 'rgba(255,130,40,0.85)', vx: 14, vy: -55, r: 2, sway: 14 },
+    fireflies: { n: 34, color: 'rgba(200,255,90,0.9)', vx: 7, vy: -5, r: 2.2, sway: 30 },
+    petals: { n: 30, color: 'rgba(255,175,200,0.8)', vx: 40, vy: 38, r: 3, sway: 24 },
+    stars: { n: 70, color: 'rgba(255,255,255,0.75)', vx: 0, vy: 0, r: 1.1, sky: true },
+  };
+  function drawWeather() {
+    // The home city gets passing showers: one minute in every four.
+    const kind = STYLE.weather === 'showers' ? (time % 240 > 180 ? 'rain' : null) : STYLE.weather;
+    if (kind === 'smog') { ctx.fillStyle = 'rgba(130,110,80,0.14)'; ctx.fillRect(0, 0, W, H); }
+    const w = WEATHER[kind];
+    if (w && !(w.sky && !view3d)) {
+      ctx.fillStyle = ctx.strokeStyle = w.color;
+      ctx.lineWidth = 1.2;
+      const wrap = (v, m) => ((v % m) + m) % m, tall = w.sky ? H * 0.3 : H;
+      ctx.beginPath();
+      for (let i = 0; i < w.n; i++) {
+        const a = (i * 0.618034) % 1, b = (i * 0.414214) % 1, speed = 0.7 + ((i * 0.732) % 1) * 0.6;
+        const x = wrap(a * W + time * w.vx * speed + Math.sin(time * 1.5 + i) * (w.sway || 0), W), y = wrap(b * tall + time * w.vy * speed, tall);
+        if (w.len) { ctx.moveTo(x, y); ctx.lineTo(x + w.vx * 0.018, y + w.len); }
+        else { ctx.moveTo(x + w.r, y); ctx.arc(x, y, w.r * speed, 0, TAU); }
+      }
+      if (w.len) ctx.stroke(); else ctx.fill();
+    }
+    // Speed lines past about 400 px/s.
+    const sp = player.car ? speedOf(player.car) : 0;
+    if (sp > 400) {
+      ctx.strokeStyle = `rgba(255,255,255,${Math.min(0.35, (sp - 400) / 600)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 26; i++) {
+        const a = i / 26 * TAU + Math.floor(time * 20) * 0.7, r0 = 330 + ((i * 53) % 90);
+        ctx.moveTo(W / 2 + Math.cos(a) * r0, H / 2 + Math.sin(a) * r0 * 0.6);
+        ctx.lineTo(W / 2 + Math.cos(a) * (r0 + 90), H / 2 + Math.sin(a) * (r0 + 90) * 0.6);
+      }
+      ctx.stroke();
+    }
+    const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, W * 0.65);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.32)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+    if (flashT > 0) { flashT -= 1 / 60; ctx.fillStyle = `rgba(255,190,90,${Math.max(0, flashT)})`; ctx.fillRect(0, 0, W, H); }
+  }
+
   function darkness() {
     if (ON_MOON) return 0.08;
     // 0 at noon, ~0.6 in the middle of the night.
     const d = Math.cos(dayT * TAU);
-    return clamp((d + 0.25) * 0.55, 0, 0.6);
+    return clamp((d + 0.25) * 0.55 + (STYLE.night || 0), 0, 0.6);
   }
 
   function drawWorld() {
@@ -2211,6 +2423,11 @@
       for (let ty = Math.floor(y0 / TILE); ty <= Math.floor((y0 + vh) / TILE); ty++) ctx.drawImage(groundTile(tx, ty), tx * TILE, ty * TILE);
     }
     const vis = (x, y, m = 80) => x > x0 - m && x < x0 + vw + m && y > y0 - m && y < y0 + vh + m;
+    ctx.fillStyle = 'rgba(15,15,20,0.28)';
+    for (const k of skids) {
+      if (!vis(k.x, k.y, 20)) continue;
+      ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.a); ctx.fillRect(-4, -9, 8, 3); ctx.fillRect(-4, 6, 8, 3); ctx.restore();
+    }
     // Packages and the mission target ring.
     for (const p of packages) {
       if (s.pkgs.includes(p.id) || !vis(p.x, p.y)) continue;
@@ -2253,6 +2470,7 @@
     drawTracers2d();
     // Buildings and trees, far ones first so near ones overlap them.
     const cxw = x0 + vw / 2, cyw = y0 + vh / 2;
+    for (const q of scenery) if (vis(q.x, q.y)) drawScenery(q);
     const bs = [];
     for (const blk of allBlocks) {
       if (blk.x2 < x0 - 200 || blk.x1 > x0 + vw + 200 || blk.y2 < y0 - 200 || blk.y1 > y0 + vh + 200) continue;
@@ -2635,8 +2853,9 @@
       let k = 0;
       for (const f of 'nsew') windows(night, bx0, bz0, bx1, bz1, ya, yb, f, cw, ch, seed + 37 * k++);
     };
+    topper(out, night, b, x0, z0, x1, z1, top);
     if (b.style === 'house') {
-      const wallTop = base + b.h * HS * 0.62, roof = mulCol(col, 0.55), ov = 3;
+      const wallTop = base + b.h * HS * 0.62, roof = STYLE.roof === 'snow' ? [0.94, 0.96, 1] : mulCol(col, 0.55), ov = 3;
       GL3D.box(out, x0, base, z0, x1, wallTop, z1, col, { skip: 'bt' });
       if (x1 - x0 >= z1 - z0) {
         poly(out, [[x0 - ov, wallTop, z0 - ov], [x1 + ov, wallTop, z0 - ov], [x1 + ov, top, zm], [x0 - ov, top, zm]], mulCol(roof, 0.82), [0, 1, -1]);
@@ -2721,6 +2940,47 @@
     }
   }
 
+  // What sits on a roof, place by place.
+  function topper(out, night, b, x0, z0, x1, z1, top) {
+    const kind = STYLE.roof, w = x1 - x0, d = z1 - z0, xm = (x0 + x1) / 2, zm = (z0 + z1) / 2;
+    if (!kind) return;
+    const box = (a, y0, c, e, y1, f, color, o) => GL3D.box(out, a, y0, c, e, y1, f, hex(color), o);
+    const flatTop = b.style !== 'house';
+    if (kind === 'snow' && flatTop) box(x0 - 1, top + 2, z0 - 1, x1 + 1, top + 7, z1 + 1, '#f4f9fd');
+    else if (kind === 'neon') {
+      const c = hex(['#00e5ff', '#ff4081', '#b388ff', '#76ff03'][Math.floor(Math.abs(x0 + z0)) % 4]);
+      for (const y of [top - 3, top * 0.55]) GL3D.box(night, x0 - 1, y, z0 - 1, x1 + 1, y + 2.5, z1 + 1, c, { glow: true });
+    } else if (kind === 'marquee') {
+      GL3D.box(night, x0 - 1.5, top - 6, z0 - 1.5, x1 + 1.5, top - 2, z1 + 1.5, hex('#ffd600'), { glow: true });
+      if (flatTop && b.h > 100) GL3D.box(night, xm - 4, top, zm - 4, xm + 4, top + 44, zm + 4, hex('#ff4081'), { glow: true });
+    } else if (kind === 'pagoda') {
+      for (let k = 0; k < (flatTop ? 3 : 1); k++) {
+        const in_ = k * Math.min(w, d) * 0.12, y = top + k * 16;
+        box(x0 - 8 + in_, y + (flatTop ? 12 : -2), z0 - 8 + in_, x1 + 8 - in_, y + (flatTop ? 16 : 2), z1 + 8 - in_, '#00695c');
+        if (flatTop) box(x0 + in_ + 6, y, z0 + in_ + 6, x1 - in_ - 6, y + 12, z1 - in_ - 6, '#c62828');
+      }
+    } else if (kind === 'chalet' && flatTop) {
+      poly(out, [[x0 - 6, top, z0], [x1 + 6, top, z0], [xm, top + 30, z0]], hex('#6d4c41'), [0, 0, -1]);
+      poly(out, [[x0 - 6, top, z1], [x1 + 6, top, z1], [xm, top + 30, z1]], hex('#6d4c41'), [0, 0, 1]);
+      poly(out, [[x0 - 6, top, z0], [x0 - 6, top, z1], [xm, top + 30, z1], [xm, top + 30, z0]], hex('#4e342e'), [-1, 1, 0]);
+      poly(out, [[x1 + 6, top, z0], [x1 + 6, top, z1], [xm, top + 30, z1], [xm, top + 30, z0]], hex('#5d4037'), [1, 1, 0]);
+    } else if (kind === 'porch') {
+      box(x0 - 5, CURB + 18, z1, x1 + 5, CURB + 21, z1 + 12, '#6d4c41');
+      for (const x of [x0 - 4, x1 + 2]) box(x, CURB, z1 + 9, x + 2, CURB + 18, z1 + 11, '#8d6e63', { skip: 'b' });
+    } else if (kind === 'smokestack' && flatTop) {
+      const sx = x0 + w * 0.2, sz = z0 + d * 0.25;
+      box(sx - 7, top, sz - 7, sx + 7, top + 46, sz + 7, '#8d4a3a', { skip: 'b' });
+      box(sx - 8, top + 40, sz - 8, sx + 8, top + 46, sz + 8, '#3e2f2c');
+      GL3D.box(night, sx - 5, top + 46, sz - 5, sx + 5, top + 48, sz + 5, hex('#ff6d00'), { glow: true });
+    } else if (kind === 'dome') {
+      const r = Math.min(w, d) * 0.34;
+      for (let k = 0; k < 4; k++) {
+        const q = r * Math.cos(k / 4 * 1.4);
+        box(xm - q, top + k * r * 0.2, zm - q, xm + q, top + (k + 1) * r * 0.2, zm + q, k % 2 ? '#b3e5fc' : '#e1f5fe', { skip: 'b' });
+      }
+    }
+  }
+
   function tree3d(out, t) {
     const y = CURB, r = t.r;
     if (t.rock) {
@@ -2788,6 +3048,9 @@
       GL3D.box(night, lx - 15, CURB + 53, lz - 3, lx - 7, CURB + 56, lz + 3, [1, 0.88, 0.6], { glow: true });
       lamps.push({ x: lx - 11, z: lz });
     }
+    for (const q of scenery) {
+      for (const [hw, lo, hi, color, glow] of SCENERY[q.kind](q)) GL3D.box(glow ? night : main, q.x - hw, CURB + lo, q.y - hw, q.x + hw, CURB + hi, q.y + hw, hex(color), { glow, skip: 'b' });
+    }
     // Stunt ramps: striped wedges.
     for (const r of ramps) {
       const ca = Math.cos(r.a), sa = Math.sin(r.a);
@@ -2821,7 +3084,7 @@
     if (carMeshes.has(key)) return carMeshes.get(key);
     const T = CARS[type], L = T.len, hl = L / 2, hw = T.wid / 2, out = [];
     const c = hex(color), dark = [0.1, 0.11, 0.13], glass = [0.16, 0.23, 0.3];
-    const van = type === 'van' || type === 'riot' || type === 'armored', beast = type === 'beast' || type === 'rover', low = type === 'sports' || type === 'super';
+    const van = type === 'van' || type === 'riot' || type === 'armored' || T.shape === 'van', beast = type === 'beast' || type === 'rover' || T.shape === 'beast', low = type === 'sports' || type === 'super' || T.shape === 'low';
     const wr = beast ? 6 : 4.2, base = beast ? 6 : 3, top = van ? 23 : low ? 9 : beast ? 15 : 11;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const wx = sx * L * 0.31, wz = sz * (hw - 2.2);
@@ -2842,9 +3105,10 @@
       GL3D.box(out, mid - 1, top, -hw + 1.8, mid + 1, top + ch, hw - 1.8, c);
       roofY = top + ch + 1;
       if (type === 'police') {
-        GL3D.box(out, cx1, top, -hw - 0.1, hl + 0.1, top + 0.3, hw + 0.1, dark);
-        GL3D.box(out, -hl - 0.1, top, -hw - 0.1, cx0, top + 0.3, hw + 0.1, dark);
-        GL3D.box(out, cx0 - 2, base + 2, -hw - 0.25, cx1 + 2, top - 1, hw + 0.25, dark);
+        const trim = hex(copTrim(color));
+        GL3D.box(out, cx1, top, -hw - 0.1, hl + 0.1, top + 0.3, hw + 0.1, trim);
+        GL3D.box(out, -hl - 0.1, top, -hw - 0.1, cx0, top + 0.3, hw + 0.1, trim);
+        GL3D.box(out, cx0 - 2, base + 2, -hw - 0.25, cx1 + 2, top - 1, hw + 0.25, trim);
       }
       if (type === 'taxi') GL3D.box(out, -3, roofY, -5, 3, roofY + 3.5, 5, [1, 0.85, 0.2], { glow: true });
       if (type === 'muscle' || type === 'super') {
@@ -3036,6 +3300,7 @@
     }
     for (const p of peds) if (near(p.x, p.y, 350)) rect3(shadows, p.x, p.y, groundAt(p.x, p.y) + 0.3, 7, 7, 0, [shadowK, shadowK, shadowK], true);
     if (!pc) rect3(shadows, player.x, player.y, groundAt(player.x, player.y) + 0.3, 8, 8, 0, [shadowK, shadowK, shadowK], true);
+    for (const k of skids) if (near(k.x, k.y, 420)) rect3(shadows, k.x, k.y, groundAt(k.x, k.y) + 0.25, 7, 11, k.a, [0.4, 0.4, 0.4], true);
     G3.bindTexture(city3d.spotTex);
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR);
     G3.draw(dyn.shadows = G3.mesh(shadows, dyn.shadows));
@@ -3738,13 +4003,33 @@
     shotgun: { name: 'Shotgun', price: 9000, ammo: 20, ammoPrice: 180, dmg: 16, rate: 0.8, range: 280, spread: 0.2, pellets: 6, tone: 300 },
     rifle: { name: 'Marksman Rifle', price: 16000, ammo: 15, ammoPrice: 250, dmg: 95, rate: 0.75, range: 720, spread: 0.008, pellets: 1, tone: 600 },
     emp: { name: 'EMP Launcher', price: 32000, ammo: 3, ammoPrice: 1500, emp: 380, rate: 1.5, range: 380, tone: 140 },
+    // The expansion's three don't count toward 100%.
+    magnum: { name: 'Magnum', price: 4500, ammo: 18, ammoPrice: 150, dmg: 70, rate: 0.5, range: 500, spread: 0.015, pellets: 1, tone: 450, extra: true },
+    minigun: { name: 'Minigun', price: 28000, ammo: 300, ammoPrice: 600, dmg: 12, rate: 0.04, range: 430, spread: 0.1, pellets: 1, tone: 1500, extra: true },
+    rocket: { name: 'Boom Tube', price: 55000, ammo: 4, ammoPrice: 2000, dmg: 160, blast: 150, rate: 1.2, range: 620, spread: 0.01, pellets: 1, tone: 90, extra: true },
   };
+  // Workshop levels: each adds 25% damage (or EMP radius) and 10% fire rate.
+  const MOD_COSTS = [3000, 9000, 20000];
+  const modOf = id => (s.mods && s.mods[id]) || 0;
+  const tuned = id => { const G = GUNS[id], k = modOf(id); return { ...G, dmg: G.dmg * (1 + k * 0.25), emp: G.emp && G.emp * (1 + k * 0.25), rate: G.rate * (1 - k * 0.1) }; };
+  function upgradeGun(id) {
+    const cost = MOD_COSTS[modOf(id)];
+    if (!cost || (s.guns || {})[id] === undefined || s.cash < cost) return false;
+    s.cash -= cost;
+    s.mods[id] = modOf(id) + 1;
+    sfx.good();
+    persist();
+    return true;
+  }
   const GUN_INFO = {
     pistol: 'Cheap and steady.',
     smg: 'Sprays fast: shreds a cruiser up close.',
     shotgun: 'Six pellets: huge damage close in.',
     rifle: 'Long range and hits hard: the one for the chopper.',
     emp: 'A pulse that kills every police engine near you and grounds a chopper overhead.',
+    magnum: 'Slow, heavy and accurate.',
+    minigun: 'A wall of fire. Eats ammo.',
+    rocket: 'The blast takes out every vehicle near where it lands.',
   };
   let gunT = 0, clickFire = false, empRing = null, driveByTip = false;
   const tracers = [];
@@ -3766,7 +4051,7 @@
     for (let i = tracers.length - 1; i >= 0; i--) { tracers[i].t -= dt; if (tracers[i].t <= 0) tracers.splice(i, 1); }
     if (empRing) { empRing.t += dt; if (empRing.t > 0.6) empRing = null; }
     if (!s.gun || !firing() || gunT > 0) return;
-    const G = GUNS[s.gun];
+    const G = tuned(s.gun);
     if (!(s.guns[s.gun] > 0)) { gunT = 0.4; Arcade.tone({ freq: 200, dur: 0.04, type: 'square', vol: 0.03 }); return say('Out of ammo', 'Bullseye Guns sells more', 1.4, '#ff8a80'); }
     gunT = G.rate;
     s.guns[s.gun]--;
@@ -3819,6 +4104,16 @@
         }
         tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: 0.07 });
         queueFx(0, from.x + ca * start, from.y + sa * start, x, y);
+        if (G.blast) {
+          // Vehicles only: everyone on foot has already dived clear.
+          boom(x, y, G.blast);
+          for (const c of cars) {
+            if (c === pc || c === hit || c.broken || Math.hypot(c.x - x, c.y - y) > G.blast) continue;
+            const cop = c.role === 'cop';
+            damage(c, G.dmg * 0.7);
+            if (cop) { hitCop = true; if (c.broken) s.copsDown = (s.copsDown || 0) + 1; }
+          }
+        }
         if (!hit) continue;
         const wasCop = hit.role === 'cop' || !!hit.ghost;
         damage(hit, G.dmg);
@@ -3955,6 +4250,8 @@
     return true;
   }
   function gunPanel() {
+    const mods = Object.keys(GUNS).filter(id => (s.guns || {})[id] !== undefined).map(id => `<div class="gc-row"><span class="gc-ico">🔧</span><span class="gc-info"><b>${GUNS[id].name}</b> <em>Lv ${modOf(id)}/3</em><small>+25% power and +10% fire rate a level</small></span>
+      <button class="btn gc-buy" type="button" data-mod="${id}" ${!MOD_COSTS[modOf(id)] || s.cash < MOD_COSTS[modOf(id)] ? 'disabled' : ''}>${MOD_COSTS[modOf(id)] ? money(MOD_COSTS[modOf(id)]) : 'Max'}</button></div>`).join('');
     const rows = Object.entries(GUNS).map(([id, G]) => {
       const own = (s.guns || {})[id] !== undefined, unit = G.emp ? 'charges' : 'rounds';
       return `<div class="gc-row"><span class="gc-ico">${G.emp ? '⚡' : '🔫'}</span><span class="gc-info"><b>${G.name}</b><small>${own ? `${s.guns[id]} ${unit} · ` : G.emp ? `Radius ${G.emp} · ` : `Damage ${G.dmg}${G.pellets > 1 ? ' × ' + G.pellets : ''} · range ${G.range} · `}${GUN_INFO[id]}</small></span>
@@ -3962,10 +4259,13 @@
     }).join('');
     ui.show({
       title: '🔫 Bullseye Guns',
-      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. Guns stop vehicles, never people.</p>`,
+      html: `<p class="gc-cash">${money(s.cash)}</p><div class="gc-list">${rows}${mods}</div><p style="font-size:12px;color:var(--muted)"><b>Q</b> draws or switches guns. On foot, <b>Space</b> or a click fires; in a car, <b>X</b> or a click fires at the nearest police car, chopper or armored truck. Guns stop vehicles, never people.</p>`,
       button: 'Leave',
       onAction: () => ui.hide(),
-      onRender: panel => panel.querySelectorAll('[data-gun]').forEach(b => b.addEventListener('click', () => { if (buyGun(b.dataset.gun)) gunPanel(); })),
+      onRender: panel => {
+        panel.querySelectorAll('[data-gun]').forEach(b => b.addEventListener('click', () => { if (buyGun(b.dataset.gun)) gunPanel(); }));
+        panel.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { if (upgradeGun(b.dataset.mod)) gunPanel(); }));
+      },
     });
   }
 
@@ -4059,23 +4359,29 @@
       steps: [{ t: 'burgle', item: 'file', kane: true, label: "Get the evidence file from Kane's house" }, { t: 'stars', n: 5, why: 'Kane sent everyone!' }, { t: 'lose', label: 'Lose them all' }, { t: 'goto', to: 'herald', label: 'Deliver the file to the 📰 City Herald' }] },
   ];
 
+  const LOCAL_STORY = X ? X.story(HEIST_BASE[WORLD_ID]) : null;
+  const heistMark = i => markers.find(m => m.kind === 'heist' && m.heist === i);
+
   function storyStep() { return mission && mission.kind === 'story' ? mission.steps[mission.i] : null; }
   const placeOf = kind => markerOf(kind);
 
   function storyPanel() {
-    const ch = STORY[s.story || 0], here = markerOf('story');
+    const local = !!LOCAL_STORY, at = local ? s.wx[WORLD_ID].story || 0 : s.story || 0;
+    const ch = local ? LOCAL_STORY[at] : STORY[at], here = markerOf('story');
+    if (!ch && local) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>"${X.name} is yours. Nothing left to prove here."</p><p class="muted-note">Fly out from the airbase or launch pad: every place has a story of its own.</p>`, button: 'Leave', onAction: () => ui.hide() });
     if (!ch) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>${ACT2_TEXT.ending}</p>`, button: 'Leave', onAction: () => ui.hide() });
-    if ((ch.world || 'city') !== WORLD_ID) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>Your next chapter, <b>${ch.title}</b>, is waiting in <b>${WORLD_NAME(ch.world)}</b>.</p><p class="muted-note">${ch.world === 'port' ? 'Take the ⛴️ ferry from the Ferry Pier.' : ch.world === 'moon' ? 'Take the 🚀 rocket from the Space Center.' : 'Take the ⛴️ ferry back to the city.'}</p>`, button: 'OK', onAction: () => ui.hide() });
-    const blocked = ch.needs ? ch.needs() : '';
+    if (!local && (ch.world || 'city') !== WORLD_ID) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>Your next chapter, <b>${ch.title}</b>, is waiting in <b>${WORLD_NAME(ch.world)}</b>.</p><p class="muted-note">${ch.world === 'port' ? 'Take the ⛴️ ferry from the Ferry Pier.' : ch.world === 'moon' ? 'Take the 🚀 rocket from the Space Center.' : 'Take the ⛴️ ferry back to the city.'}</p>`, button: 'OK', onAction: () => ui.hide() });
+    const armed = !local || !ch.steps.some(x => x.t === 'holdup' || x.t === 'shoot') || Object.keys(s.guns || {}).length;
+    const blocked = !armed ? 'You\'ll need a gun for this one: try 🔫 Bullseye Guns.' : ch.needs ? ch.needs() : '';
     ui.show({
-      title: `📖 Chapter ${(s.story || 0) + 1}: ${ch.title}`,
+      title: `📖 Chapter ${at + 1}: ${ch.title}`,
       html: `<p style="text-align:left"><b>${ch.who}</b></p>${ch.lines.map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${mission ? '<p style="color:#ff8a80">Finish your current job first.</p>' : ''}`,
       button: blocked || mission ? 'OK' : 'Let\'s go',
       onAction: () => {
         ui.hide();
         if (blocked || mission) return;
         if (ch.advance) earn(ch.advance, player.x, player.y - 40, 'Advance');
-        mission = { kind: 'story', ch, steps: ch.steps.map(x => ({ ...x })), i: 0, label: ch.title };
+        mission = { kind: 'story', ch, local, steps: ch.steps.map(x => ({ ...x })), i: 0, label: ch.title };
         startStep();
       },
     });
@@ -4084,6 +4390,9 @@
   function startStep() {
     const m = mission, st = m.steps[m.i];
     m.base = { holdups: s.holdups || 0, copsDown: s.copsDown || 0, pkgs: s.pkgs.length, stunts: s.stunts.length };
+    // Never ask for more rocks or jumps than are left.
+    if (st.t === 'rocks') st.n = Math.min(st.n, packages.length - s.pkgs.length);
+    if (st.t === 'stunt') st.n = Math.min(st.n, ramps.length - s.stunts.length);
     if (st.t === 'steal') {
       const p = randomSidewalk(1100, 2600);
       st.carRef = makeCar(st.car, p.x, p.y, Math.random() * TAU, 'parked');
@@ -4108,6 +4417,17 @@
     for (const st of m.steps) if (st.carRef) { const k = cars.indexOf(st.carRef); if (k >= 0 && st.carRef !== player.car) cars.splice(k, 1); else st.carRef.keep = false; }
     const ch = m.ch;
     mission = null;
+    if (m.local) {
+      const w = s.wx[WORLD_ID];
+      w.story = (w.story || 0) + 1;
+      earn(ch.reward, player.x, player.y - 40, ch.title);
+      const done = w.story >= LOCAL_STORY.length;
+      say(done ? `${X.name} story complete!` : `Chapter complete: ${ch.title}`, done ? 'This place is yours' : `${markerOf('story').name} has your next job`, 3.4, '#ffd54f');
+      sfx.good();
+      if (done) Arcade.flag('getaway-local-story');
+      persist();
+      return;
+    }
     s.story = (s.story || 0) + 1;
     earn(ch.reward, player.x, player.y - 40, ch.title);
     const next = STORY[s.story];
@@ -4139,6 +4459,15 @@
     else if (st.t === 'holdup' && (s.holdups || 0) > m.base.holdups && !area) nextStep();
     else if (st.t === 'shoot' && (s.copsDown || 0) - m.base.copsDown >= st.n) nextStep();
     else if (st.t === 'lose' && stars === 0) nextStep();
+    else if (st.t === 'heist') {
+      // The story walks you into its own heist, then picks up where it left off.
+      const mark = heistMark(st.i);
+      if (Math.hypot(here.x - mark.x, here.y - mark.y) < 46 && slow && !stars && (s.heistNext[st.i] || 0) <= Date.now()) {
+        const h = HEISTS[st.i];
+        mission = { kind: 'heist', h, idx: st.i, stage: 'crack', crack: 0, alarmed: false, target: mark, label: h.name, resume: m };
+        say(h.name, h.twist ? GC_EXPANSION.TWIST_TEXT[h.twist] : 'Stay in the red circle to crack it', 2.6, '#ff8a80');
+      } else if (Math.hypot(here.x - mark.x, here.y - mark.y) < 46 && (s.heistNext[st.i] || 0) > Date.now() && !m.warned) { say('Still on high alert', 'Come back in a few minutes', 2, '#ff8a80'); m.warned = true; }
+    }
     else if (st.t === 'prop' && Object.keys(s.props || {}).length >= st.n) nextStep();
     else if (st.t === 'rocks' && s.pkgs.length - m.base.pkgs >= st.n) nextStep();
     else if (st.t === 'stunt' && s.stunts.length - m.base.stunts >= st.n) nextStep();
@@ -4148,6 +4477,7 @@
     const st = storyStep();
     if (!st) return null;
     if (st.t === 'steal') return { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
+    if (st.t === 'heist') { const p = heistMark(st.i); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if ((st.t === 'deliver' && player.car === st.carRef) || st.t === 'goto') { const p = placeOf(st.to); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if (st.t === 'deliver') return { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
     if (st.t === 'burgle') return { x: st.door.x, y: st.door.y, color: '#ffd54f' };
@@ -4757,8 +5087,8 @@
     persist();
     travelling = { to, via };
     leavePub(); live.leave();
-    const line = via === 'rocket' ? (to === 'moon' ? '🚀 3… 2… 1… liftoff! Next stop: the Moon.' : '🚀 Strap in: splashdown off Port Sol.') : `⛴️ All aboard for ${WORLD_NAME(to)}.`;
-    ui.show({ title: via === 'rocket' ? '🚀 Launch' : '⛴️ Ferry', html: `<p>${line}</p><p class="muted-note">Your cash, cars, perks and story come with you.</p>`, button: 'Go', onAction: () => { if (typeof location.reload === 'function') location.reload(); } });
+    const line = via === 'rocket' ? (isMoon(to) ? `🚀 3… 2… 1… liftoff! Next stop: ${WORLD_NAME(to)}.` : '🚀 Strap in: splashdown off Port Sol.') : via === 'airbase' ? `🛫 Wheels up for ${WORLD_NAME(to)}.` : `⛴️ All aboard for ${WORLD_NAME(to)}.`;
+    ui.show({ title: via === 'rocket' ? '🚀 Launch' : via === 'airbase' ? '🛫 Flight' : '⛴️ Ferry', html: `<p>${line}</p><p class="muted-note">Your cash, cars, perks and story come with you.</p>`, button: 'Go', onAction: () => { if (typeof location.reload === 'function') location.reload(); } });
     return true;
   }
   function travelBlock() {
@@ -4778,10 +5108,7 @@
     });
   }
   function rocketPanel(m) {
-    if (ON_MOON) {
-      const why = travelBlock();
-      return ui.show({ title: '🚀 Return flight', html: `<p>The capsule splashes down off Port Sol.</p>${why ? `<p style="color:#ff8a80">${why}</p>` : ''}`, button: why ? 'OK' : 'Launch', onAction: () => { if (why) return ui.hide(); travel('port', 'rocket'); } });
-    }
+    if (ON_MOON) return worldMapPanel('rocket');
     if ((s.story || 0) < 13) return ui.show({ title: `🚀 ${m.name}`, html: '<p>The guards wave you off: "Authorized crew only." Somebody here needs a favour first.</p><p class="muted-note">Follow the story at the ☕ Lighthouse Cafe.</p>', button: 'OK', onAction: () => ui.hide() });
     const fare = hasProp('pad') ? 0 : ROCKET_FARE, why = travelBlock() || (s.cash < fare ? `A seat costs ${money(fare)}.` : '');
     ui.show({
@@ -4791,15 +5118,75 @@
       onAction: () => { if (why) return ui.hide(); s.cash -= fare; travel('moon', 'rocket'); },
     });
   }
+  // ---------- The world map and the airbases ----------
+  const FLIGHT_FARE = 600, HOP_FARE = 2000;
+  const CITY_IDS = Object.keys(WORLDS).filter(id => !isMoon(id));
+  // Why a place is still closed to you, if it is. Anywhere you've been stays open.
+  function locked(id) {
+    if (s.visited.includes(id)) return '';
+    if (id === 'port' && (s.story || 0) < 9) return 'Story chapter 9 opens Port Sol';
+    if (isMoon(id) && (s.story || 0) < 13) return 'Reach space in the main story first';
+    return '';
+  }
+  // via: 'airbase' (city to city), 'rocket' (from a moon colony) or null (just looking).
+  function flightFare(to, via) { return via === 'rocket' ? (to === 'port' ? 0 : HOP_FARE) : FLIGHT_FARE; }   // the ride home is free
+  function canFly(to, via) {
+    if (!via || to === WORLD_ID || locked(to)) return false;
+    return via === 'rocket' ? isMoon(to) || to === 'port' : !isMoon(to);
+  }
+  function fly(to, via) {
+    const fare = flightFare(to, via);
+    if (!canFly(to, via) || travelBlock() || s.cash < fare) return false;
+    s.cash -= fare;
+    return travel(to, via);
+  }
+  function worldMapPanel(via) {
+    const why = via ? travelBlock() : '';
+    const pins = Object.entries(GC_EXPANSION.MAP).map(([id, [x, y]]) => {
+      const here = id === WORLD_ID, shut = locked(id);
+      return `<circle cx="${x * 4}" cy="${y * 2.4}" r="${here ? 8 : 5}" fill="${here ? '#ffd54f' : shut ? '#607d8b' : isMoon(id) ? '#ce93d8' : '#4fc3f7'}" stroke="#000"/><text x="${x * 4}" y="${y * 2.4 + 16}" text-anchor="${x > 88 ? 'end' : 'middle'}" font-size="10" fill="#fff">${WORLDS[id].name}</text>`;
+    }).join('');
+    const rows = Object.keys(GC_EXPANSION.MAP).map(id => {
+      const x = PLACES[id], shut = locked(id), here = id === WORLD_ID, fare = flightFare(id, via);
+      const info = x ? `${x.police.name} · ${x.blurb}` : { city: 'Home turf: Vinnie\'s story and six heists', port: 'Sun, sea and the Tidewater Crew', moon: 'Low gravity, no police' }[id];
+      return `<div class="gc-row"><span class="gc-ico">${x ? x.icon : { city: '🌆', port: '🏝️', moon: '🌑' }[id]}</span><span class="gc-info"><b>${WORLDS[id].name}</b>${here ? '<em>You are here</em>' : ''}<small>${shut || info}</small></span>
+        ${canFly(id, via) ? `<button class="btn gc-buy" type="button" data-fly="${id}" ${why || s.cash < fare ? 'disabled' : ''}>${money(fare)}</button>` : ''}</div>`;
+    }).join('');
+    ui.show({
+      title: via === 'rocket' ? '🚀 Where to?' : via ? '🛫 Departures' : '🗺️ World map',
+      html: `<svg viewBox="0 0 400 240" role="img" aria-label="World map of ten cities and three moon colonies" style="width:100%;background:#10304a;border-radius:10px"><rect x="320" y="4" width="76" height="62" rx="8" fill="#1a1030"/>${pins}</svg>
+        <p class="gc-cash">${money(s.cash)}</p>${why ? `<p style="color:#ff8a80">${why}</p>` : ''}<div class="gc-list">${rows}</div>${via && (live.on || pub) ? '<p class="muted-note">Flying leaves the online city.</p>' : ''}${via ? '' : '<p class="muted-note">Fly from any 🛫 airbase.</p>'}`,
+      // On a launch pad the main button is the ride home to Port Sol.
+      button: via === 'rocket' && !why ? 'Return to Port Sol' : 'Close',
+      onAction: () => { if (!(via === 'rocket' && fly('port', via))) ui.hide(); },
+      onRender: panel => panel.querySelectorAll('[data-fly]').forEach(b => b.addEventListener('click', () => fly(b.dataset.fly, via))),
+    });
+  }
+  function openCasino(m) {
+    if (stars) return say('The doorman shakes his head', 'Lose the police first', 2, '#ff8a80');
+    GCCasino.open({
+      ui, name: m.name,
+      cash: () => s.cash,
+      pay: n => { s.cash += n; },
+      played: (game, net) => {
+        if (net > 0) s.casinoWon = (s.casinoWon || 0) + net;
+        if (net >= 5000) Arcade.flag('getaway-jackpot');
+        persist();
+      },
+      leave: () => ui.hide(),
+    });
+  }
+
   // Where you come in: by the pier or the pad, with a car waiting.
   function arrive() {
     const via = s.arrive, m = via && markerOf(via);
     s.arrive = null;
     if (!m) return false;
+    if (X) say(`Welcome to ${X.name}`, X.blurb, 5, '#b3e5fc');
     player.x = m.x; player.y = m.y + 48; player.a = Math.PI / 2;
     makeCar(ON_MOON ? 'rover' : s.owned[s.owned.length - 1], m.x + 70, m.y + 75, 0, 'parked');
     if (WORLD_ID === 'port') { Arcade.flag('getaway-port'); say('Welcome to Port Sol', ACT2_TEXT.portIntro, 4, '#4fc3f7'); }
-    if (ON_MOON) { Arcade.flag('getaway-moon'); say('The Moon', 'Low gravity: ramps send you flying. No police up here.', 4, '#90caf9'); }
+    if (WORLD_ID === 'moon') { Arcade.flag('getaway-moon'); say('The Moon', 'Low gravity: ramps send you flying. No police up here.', 4, '#90caf9'); }
     return true;
   }
 
@@ -5533,7 +5920,7 @@
       drawWorldHud3d();
       checkSpeed(raw);
     } else drawWorld();
-    if (!area) drawHud();
+    if (!area) { drawWeather(); drawHud(); }
     updateStats();
     requestAnimationFrame(frame);
   }
@@ -5574,8 +5961,8 @@
     </ul>`,
   };
   function showIntro() {
-    const html = WORLD_ID !== 'city' ? `<p>${money(s.cash)} in your pocket · you're in <b>${WD.name}</b></p>${worldTips[WORLD_ID]}` : s.intro ? `<p>${money(s.cash)} in your pocket · ${s.heists} heists pulled</p>${tips}` : `<p>A whole city to drive around, and plenty of ways to make money in it.</p>${tips}`;
-    ui.show({ title: { city: '🌆 Getaway City', port: '🏝️ Port Sol', moon: '🌑 The Moon' }[WORLD_ID], html: html + onlineHtml(), button: 'Hit the streets', onAction: () => { s.intro = true; persist(); ui.hide(); }, onRender: p => { viewButton(p, showIntro); wireOnline(p, showIntro); } });
+    const html = WORLD_ID !== 'city' ? `<p>${money(s.cash)} in your pocket · you're in <b>${WD.name}</b></p>${worldTips[WORLD_ID] || `<p>${X.blurb}</p><ul><li>Police: <b>${X.police.name}</b>. Story: <b>${X.places.story}</b>.</li><li><b>M</b> shows the street map. Travel from the ${ON_MOON ? '🚀 launch pad' : '🛫 airbase'}.</li></ul>`}` : s.intro ? `<p>${money(s.cash)} in your pocket · ${s.heists} heists pulled</p>${tips}` : `<p>A whole city to drive around, and plenty of ways to make money in it.</p>${tips}`;
+    ui.show({ title: `${STYLE.icon} ${WORLD_ID === 'moon' ? 'The Moon' : WD.name}`, html: html + onlineHtml(), button: 'Hit the streets', onAction: () => { s.intro = true; persist(); ui.hide(); }, onRender: p => { viewButton(p, showIntro); wireOnline(p, showIntro); } });
   }
   showIntro();
   const invite = Live.invite('getaway');
@@ -5593,7 +5980,7 @@
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
     storyPanel, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
-    WORLD_ID, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
+    WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
     worldProgress, clearStars, onPvp, setPvp, setDuty, bountyOf, saveView, checkRamps, sprintGate, footSpeed, get sprinting() { return sprinting; },
     ghostHelis, news, alerts, reportCrime, get friend() { return friend; }, get tracers() { return tracers; },
   };

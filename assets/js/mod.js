@@ -1,4 +1,5 @@
-/* Mod page: chat reports, recent chat and muted players, for the accounts in ARCADE_CONFIG.admins.
+/* Mod page: chat reports, recent chat, muted players and a database cleaner, for the accounts in
+   ARCADE_CONFIG.admins.
    The database rules list the same accounts, so for anyone else every action here is refused. */
 (async () => {
   const page = document.getElementById('page');
@@ -19,7 +20,10 @@
     </div>
     <section class="box"><div class="section-head"><h2>Reports</h2><button class="btn secondary" type="button" data-refresh>Refresh</button></div><div id="reports"></div></section>
     <section class="box"><div class="section-head"><h2>Muted players</h2></div><div id="bans"></div></section>
-    <section class="box"><div class="section-head"><h2>Recent chat</h2></div><div id="chat"></div></section>`;
+    <section class="box"><div class="section-head"><h2>Recent chat</h2></div><div id="chat"></div></section>
+    <section class="box"><div class="section-head"><h2>Database</h2></div>
+      <p class="board-note">Remove hacked or junk entries. Open a collection, then delete one entry or a whole group. There is no undo.</p>
+      <div id="db"></div></section>`;
 
   const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const names = {}; // id -> name, from whatever this page has seen
@@ -100,6 +104,45 @@
       : '<p class="board-note">No chat in the last day.</p>';
     wire(box);
   }
+
+  // ---------- Database cleaner ----------
+  // Reads keys only (shallow), so opening a big collection stays cheap. The rules allow admins to
+  // delete, never to write, so nothing here can forge an entry.
+  const COLLECTIONS = ['scores', 'profiles', 'names', 'codes', 'ghosts', 'pghosts', 'kingdoms', 'kinbox', 'invites', 'lobby', 'presence', 'chat', 'chatban', 'reports', 'oddball', 'trainrec'];
+  let at = [];                      // where we are: ['scores', 'getaway-city']
+  const url = parts => parts.map(encodeURIComponent).join('/');
+
+  async function browse() {
+    const box = document.getElementById('db');
+    const crumbs = `<div class="row"><button class="btn secondary" type="button" data-up="0">All collections</button>${at.map((k, i) => `<button class="btn secondary" type="button" data-up="${i + 1}">${esc(k)}</button>`).join('')}</div>`;
+    let value = null, failed = false;
+    if (at.length) {
+      try { value = await Online.get(url(at), '?shallow=true'); } catch { failed = true; }
+    }
+    const isGroup = value && typeof value === 'object';
+    const keys = at.length ? (isGroup ? Object.keys(value).sort() : []) : COLLECTIONS;
+    const shown = keys.slice(0, 200);
+    box.innerHTML = crumbs + (failed ? '<p class="board-note">Couldn\'t read that. Did you publish the latest database rules?</p>'
+      : at.length && !isGroup ? `<p class="mod-text">${value === null ? 'Nothing here.' : esc(String(value).slice(0, 500))}</p>`
+      : `<ul class="mod-list">${shown.map(k => `<li><div class="row"><b style="flex:1;overflow-wrap:anywhere">${esc(k)}</b>
+          <button class="btn secondary" type="button" data-open="${esc(k)}">Open</button>
+          ${at.length ? `<button class="btn" type="button" data-wipe="${esc(k)}">Delete</button>` : ''}</div></li>`).join('')}</ul>${keys.length > shown.length ? `<p class="board-note">Showing 200 of ${keys.length}.</p>` : ''}`);
+    box.querySelectorAll('[data-up]').forEach(b => b.addEventListener('click', () => { at = at.slice(0, +b.dataset.up); browse(); }));
+    box.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => { at = [...at, b.dataset.open]; browse(); }));
+    // Two clicks to delete: the first arms the button.
+    box.querySelectorAll('[data-wipe]').forEach(b => b.addEventListener('click', async () => {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to delete'; return; }
+      b.disabled = true;
+      try {
+        await Online.remove(url([...at, b.dataset.wipe]));
+        browse();
+      } catch {
+        b.disabled = false;
+        Arcade.toast('Mod', 'That didn\'t go through. Did you publish the latest database rules?');
+      }
+    }));
+  }
+  browse();
 
   page.querySelector('[data-refresh]').addEventListener('click', load);
   load();
