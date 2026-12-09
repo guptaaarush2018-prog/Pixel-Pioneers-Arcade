@@ -69,6 +69,7 @@ window.CATALOG = [
       { id: 'getaway-ghost', title: 'Getaway City: Vanishing Act', desc: 'Lose an eight-star chase.' },
       { id: 'getaway-jackpot', title: 'Getaway City: Jackpot', desc: 'Win $5,000 or more on one casino bet.' },
       { id: 'getaway-local-story', title: 'Getaway City: Local Legend', desc: 'Finish the story of one of the world tour cities or colonies.' },
+      { id: 'getaway-meridian', title: 'Getaway City: Meridian Falls', desc: 'Finish the main story and close all ten Meridian branches.' },
       { id: 'getaway-100', title: 'Getaway City: Key to the City', desc: 'Reach 100% city completion.' },
       { id: 'getaway-shady', title: 'Getaway City: Dot\'s Regular', desc: 'Finish 10 Shady Deliveries.' },
       { id: 'getaway-maxed', title: 'Getaway City: Peak Condition', desc: 'Max out every stat.' },

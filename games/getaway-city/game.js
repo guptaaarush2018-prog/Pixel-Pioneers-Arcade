@@ -1393,7 +1393,12 @@
   // What the arrows point at: the job, or else a cash truck to rob (once you've got a gun).
   function hintTarget() {
     const tg = missionTarget();
-    if (tg || stars) return tg;
+    if (tg) return tg;
+    if (waypoint) {
+      if (Math.hypot(waypoint.x - player.x, waypoint.y - player.y) > 90) return waypoint;
+      waypoint = null;                      // you're there
+    }
+    if (stars) return null;
     if (drops.length) return { x: drops[0].x, y: drops[0].y, color: '#ffd54f' };
     if (armored && !armored.broken && s.gun) return { x: armored.x, y: armored.y, color: '#ffd54f' };
     return null;
@@ -1571,6 +1576,7 @@
   let touchBrake = false;
   const onDown = e => {
     const p = toCanvas(e);
+    if (mapOpen) return mapClick(p);
     if (e.pointerType === 'mouse' && e.button === 0 && s.gun && !area) { clickFire = true; return; }
     if (e.pointerType !== 'mouse') {
       const b = TOUCH_BTNS.find(b => Math.hypot(p.x - b.x, p.y - b.y) < b.r);
@@ -2567,7 +2573,109 @@
     }
     return c;
   })();
+  // ---------- The full street map (M) ----------
+  const BIG = { x: 20, y: 46, size: 476, rowH: 22 };
+  let waypoint = null, bigCanvas = null, legendHits = [];
+  // A sharper copy of the city than the minimap's, drawn the first time the map opens.
+  function bigArt() {
+    if (bigCanvas) return bigCanvas;
+    bigCanvas = document.createElement('canvas');
+    bigCanvas.width = bigCanvas.height = BIG.size * 2;
+    const g = bigCanvas.getContext('2d'), k = BIG.size * 2 / WORLD;
+    g.fillStyle = shade(THEME.road, -0.05);
+    g.fillRect(0, 0, bigCanvas.width, bigCanvas.height);
+    for (const blk of allBlocks) {
+      g.fillStyle = shade(blk.kind === 'park' ? THEME.park : blk.district === 'suburb' ? THEME.yard : blk.district === 'industrial' ? THEME.works : THEME.walk, -0.08);
+      g.fillRect(blk.x1 * k, blk.y1 * k, B * k, B * k);
+      for (const b of blk.buildings) {
+        g.fillStyle = 'rgba(0,0,0,0.35)';
+        g.fillRect(b.x1 * k + 2, b.y1 * k + 2, (b.x2 - b.x1) * k, (b.y2 - b.y1) * k);
+        g.fillStyle = b.color || '#90a4ae';
+        g.fillRect(b.x1 * k, b.y1 * k, (b.x2 - b.x1) * k, (b.y2 - b.y1) * k);
+      }
+    }
+    return bigCanvas;
+  }
+  // One legend line per kind of place, pointing at the closest one.
+  function mapPlaces() {
+    const by = new Map();
+    for (const m of markers) {
+      const d = Math.hypot(m.x - player.x, m.y - player.y), had = by.get(m.name);
+      if (!had || d < had.d) by.set(m.name, { m, d, n: (had ? had.n : 0) + 1 });
+      else had.n++;
+    }
+    return [...by.values()].sort((a, b) => a.d - b.d);
+  }
+  function setWaypoint(m) {
+    waypoint = waypoint && waypoint.x === m.x && waypoint.y === m.y ? null : { x: m.x, y: m.y, color: '#40c4ff', name: m.name };
+  }
+  function mapClick(p) {
+    const k = BIG.size / WORLD;
+    const row = legendHits.find(r => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
+    if (row) return setWaypoint(row.m);
+    if (p.x < BIG.x || p.x > BIG.x + BIG.size || p.y < BIG.y || p.y > BIG.y + BIG.size) return;
+    const wx = (p.x - BIG.x) / k, wy = (p.y - BIG.y) / k;
+    let best = null, bd = 16 / k;
+    for (const m of markers) { const d = Math.hypot(m.x - wx, m.y - wy); if (d < bd) { bd = d; best = m; } }
+    setWaypoint(best || { x: wx, y: wy, name: 'Pinned spot' });
+  }
+  function drawStreetMap() {
+    const { x: mx, y: my, size, rowH } = BIG, k = size / WORLD;
+    const X_ = v => mx + v * k, Y_ = v => my + v * k;
+    const disc = (x, y, r, fill, line) => { ctx.beginPath(); ctx.arc(X_(x), Y_(y), r, 0, TAU); ctx.fillStyle = fill; ctx.fill(); if (line) { ctx.strokeStyle = line; ctx.lineWidth = 2; ctx.stroke(); } };
+    ctx.fillStyle = 'rgba(8,10,18,0.93)';
+    ctx.fillRect(0, 0, W, H);
+    Gfx.text(ctx, `${STYLE.icon} ${WORLD_ID === 'moon' ? 'The Moon' : WD.name}`, mx, 24, { size: 22, align: 'left', stroke: null });
+    ctx.drawImage(bigArt(), mx, my, size, size);
+    // The line to where you're headed.
+    const goal = missionTarget() || waypoint;
+    if (goal) {
+      ctx.save();
+      ctx.setLineDash([7, 6]);
+      ctx.strokeStyle = goal.color; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(X_(player.x), Y_(player.y)); ctx.lineTo(X_(goal.x), Y_(goal.y)); ctx.stroke();
+      ctx.restore();
+    }
+    if (s.pkgs.length >= 10) for (const q of packages) if (!s.pkgs.includes(q.id)) disc(q.x, q.y, 2.5, '#ffe0b2');
+    for (const m of markers) {
+      disc(m.x, m.y, 10, '#101820', m.color);
+      Gfx.text(ctx, m.icon, X_(m.x), Y_(m.y) + 1, { size: 12, stroke: null });
+    }
+    if (heli) disc(heli.sx, heli.sy, Math.max(4, HELI_BEAM * k), 'rgba(255,255,200,0.3)');
+    for (const c of cars) if (c.role === 'cop' || (c.ghost && !c.broken)) disc(c.x, c.y, 4, Math.floor(time * 6) % 2 ? '#ff1744' : '#2979ff');
+    for (const al of alerts) disc(al.x, al.y, 7, '#ff5252');
+    if (armored && !armored.broken) disc(armored.x, armored.y, 6, '#ffd54f', '#000');
+    for (const f of others()) disc(f.x, f.y, 6, f.tagColor, '#000');
+    if (mission && mission.kind === 'race') RACE.forEach((q, i) => { if (i >= mission.cp % RACE.length) disc(q.x, q.y, 3, '#fff'); });
+    if (goal) { disc(goal.x, goal.y, 13, 'rgba(0,0,0,0)', goal.color); disc(goal.x, goal.y, 4, goal.color, '#000'); }
+    ctx.save();
+    ctx.translate(X_(player.x), Y_(player.y));
+    ctx.rotate(player.car ? player.car.a : player.a);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-8, -8); ctx.lineTo(-3, 0); ctx.lineTo(-8, 8); ctx.closePath();
+    ctx.stroke(); ctx.fill();
+    ctx.restore();
+    // The key, closest first.
+    const list = mapPlaces(), left = mx + size + 18, colW = (W - left - 12) / 2, perCol = Math.ceil(list.length / 2);
+    Gfx.text(ctx, 'Places, closest first', left, 24, { size: 13, align: 'left', stroke: null, color: '#90a4ae' });
+    legendHits = list.map(({ m, d, n }, i) => {
+      const x = left + Math.floor(i / perCol) * colW, y = my + (i % perCol) * rowH;
+      const on = waypoint && waypoint.name === m.name;
+      if (on) { ctx.fillStyle = 'rgba(64,196,255,0.25)'; ctx.fillRect(x - 3, y, colW - 4, rowH - 2); }
+      Gfx.text(ctx, m.icon, x + 8, y + rowH / 2, { size: 13, stroke: null });
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x + 20, y, colW - 62, rowH); ctx.clip();
+      Gfx.text(ctx, n > 1 ? `${m.name} ×${n}` : m.name, x + 20, y + rowH / 2, { size: 11, align: 'left', stroke: null });
+      ctx.restore();
+      Gfx.text(ctx, `${Math.round(d / 10) * 10} m`, x + colW - 8, y + rowH / 2, { size: 10, align: 'right', stroke: null, color: '#90a4ae' });
+      return { x: x - 3, y, w: colW - 4, h: rowH - 2, m };
+    });
+    Gfx.text(ctx, `${WD.pkgIcon} ${s.pkgs.length}/${packages.length} ${WD.pkgName}s${s.pkgs.length >= 10 ? '' : ' (find 10 to see the rest)'} · 🦘 ${s.stunts.length}/${ramps.length} jumps`, left, H - 40, { size: 12, align: 'left', stroke: null });
+    Gfx.text(ctx, 'Click a place to set a waypoint (again to clear) · M to close', left, H - 20, { size: 12, align: 'left', stroke: null, color: '#80deea' });
+  }
+
   function drawMap(big) {
+    if (big) return drawStreetMap();
     const size = big ? 460 : 150, scale = size / (WORLD * MAP_S);
     const mx = big ? (W - size) / 2 : W - size - 12, my = big ? (H - size) / 2 : H - size - 12;
     Gfx.card(ctx, mx - 5, my - 5, size + 10, size + 10, { r: 10 });
@@ -4340,26 +4448,34 @@
       lines: ['"New in town? Nobody respects a pedestrian, kid."', '"Bring me a Cruiser Sedan. Clean. No dents, no cops."'],
       steps: [{ t: 'steal', car: 'sedan', label: 'Steal the marked Cruiser Sedan' }, { t: 'deliver', to: 'story', minHp: 0.5, label: "Bring it to Vinnie's Diner" }] },
     { title: 'House Call', who: 'Vinnie', reward: 900,
-      lines: ['"Councilman Reyes keeps a little black ledger at home."', '"Night is best: people sleep. Walk soft."'],
+      lines: ['"Councilman Reyes keeps a little black ledger at home. Who pays him, and how much."', '"Night is best: people sleep. Walk soft."'],
       steps: [{ t: 'burgle', item: 'ledger', label: "Get the ledger from the councilman's house" }, { t: 'lose', label: 'Lose any cops' }, { t: 'goto', to: 'story', label: 'Take it to Vinnie' }] },
     { title: 'Hardware', who: 'Vinnie', reward: 800, advance: 1500,
-      lines: ['"The ledger names a cop. Things are going to get rough."', '"Here\'s $1,500. Buy a pistol at Bullseye, then show me you can use it: rob a shop."'],
+      lines: ['"The ledger names a cop, Kane. And over every payment, one word: Meridian."', '"Here\'s $1,500. Buy a pistol at Bullseye, then show me you can use it: rob a shop."'],
       steps: [{ t: 'buy', gun: 'pistol', label: 'Buy a pistol at 🔫 Bullseye Guns' }, { t: 'holdup', label: 'Hold up a corner shop' }, { t: 'lose', label: 'Lose the police' }, { t: 'goto', to: 'story', label: 'Back to the diner' }] },
     { title: 'Kane', who: 'Detective Kane', reward: 1200,
-      lines: ['A grey sedan idles outside the diner. A man in a long coat leans on it.', '"Detective Kane. I know what you took from Reyes. Run along, I\'ll catch up."'],
+      lines: ['A grey sedan idles outside the diner. A man in a long coat leans on it.', '"Detective Kane. That ledger belongs to people far bigger than me. Run along, I\'ll catch up."'],
       steps: [{ t: 'stars', n: 3, why: "Kane's crew is on you!" }, { t: 'lose', label: "Shake off Kane's crew" }, { t: 'goto', to: 'docks', label: 'Hide out at the 🚢 Export Docks' }] },
     { title: 'Showroom Fresh', who: 'Mara', reward: 2500,
       lines: ['A woman with a laptop sits on a shipping crate. "Mara. Vinnie said you\'re quick."', '"My buyer wants a Vento Sport, and he pays for paint, not dents."'],
       steps: [{ t: 'steal', car: 'sports', label: 'Steal the marked Vento Sport' }, { t: 'deliver', to: 'docks', minHp: 0.7, label: 'Deliver it to the docks (keep it above 70%)' }] },
     { title: 'Blind Spots', who: 'Mara', reward: 3000, needs: () => Object.keys(s.guns || {}).length ? '' : 'Mara wants you armed: buy a gun at 🔫 Bullseye Guns first.',
-      lines: ['"Kane\'s men patrol in those old cruisers. Take three out of service."', '"I\'ll loop the traffic cameras. You make some noise."'],
+      lines: ['"Meridian pays for every one of Kane\'s old cruisers. Take three out of service."', '"I\'ll loop the traffic cameras. You make some noise."'],
       steps: [{ t: 'stars', n: 2, why: 'Patrols incoming!' }, { t: 'shoot', n: 3, label: 'Disable 3 police cruisers (shoot them)' }, { t: 'lose', label: 'Lose the police' }, { t: 'goto', to: 'docks', label: 'Report back to Mara' }] },
     { title: "Kane's File", who: 'Vinnie', reward: 15000, needs: () => (s.heists ? '' : 'Vinnie wants proof you can handle a real job: pull off any 💼 heist first.'),
-      lines: ['"Kane\'s dirty. He keeps an evidence file at home on everyone he squeezes."', '"Get it to the City Herald and he\'s finished. Then this town is ours."'],
+      lines: ['"Kane\'s dirty. He keeps an evidence file at home on everyone he squeezes."', '"Get it to the City Herald and he\'s finished. Then we find out who was paying him."'],
       steps: [{ t: 'burgle', item: 'file', kane: true, label: "Get the evidence file from Kane's house" }, { t: 'stars', n: 5, why: 'Kane sent everyone!' }, { t: 'lose', label: 'Lose them all' }, { t: 'goto', to: 'herald', label: 'Deliver the file to the 📰 City Herald' }] },
   ];
 
   const LOCAL_STORY = X ? X.story(HEIST_BASE[WORLD_ID]) : null;
+  // Every local story opens with how Meridian got its grip on that place.
+  if (LOCAL_STORY) LOCAL_STORY[0].lines.unshift(GC_EXPANSION.THREAD[WORLD_ID].intro);
+  const branches = () => Object.keys(PLACES).filter(id => ((s.wx[id] || {}).story || 0) >= PLACES[id].story(0).length).length;
+  const meridianDone = () => (s.story || 0) >= STORY.length && branches() === Object.keys(PLACES).length;
+  function finale() {
+    Arcade.flag('getaway-meridian');
+    ui.show({ title: '🌍 Meridian is finished', html: `<p>${GC_EXPANSION.FINALE}</p>`, button: 'Keep playing', onAction: () => ui.hide() });
+  }
   const heistMark = i => markers.find(m => m.kind === 'heist' && m.heist === i);
 
   function storyStep() { return mission && mission.kind === 'story' ? mission.steps[mission.i] : null; }
@@ -4369,7 +4485,7 @@
     const local = !!LOCAL_STORY, at = local ? s.wx[WORLD_ID].story || 0 : s.story || 0;
     const ch = local ? LOCAL_STORY[at] : STORY[at], here = markerOf('story');
     if (!ch && local) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>"${X.name} is yours. Nothing left to prove here."</p><p class="muted-note">Fly out from the airbase or launch pad: every place has a story of its own.</p>`, button: 'Leave', onAction: () => ui.hide() });
-    if (!ch) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>${ACT2_TEXT.ending}</p>`, button: 'Leave', onAction: () => ui.hide() });
+    if (!ch) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>${meridianDone() ? GC_EXPANSION.FINALE : ACT2_TEXT.ending}</p><p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>`, button: 'Leave', onAction: () => ui.hide() });
     if (!local && (ch.world || 'city') !== WORLD_ID) return ui.show({ title: `${here.icon} ${here.name}`, html: `<p>Your next chapter, <b>${ch.title}</b>, is waiting in <b>${WORLD_NAME(ch.world)}</b>.</p><p class="muted-note">${ch.world === 'port' ? 'Take the ⛴️ ferry from the Ferry Pier.' : ch.world === 'moon' ? 'Take the 🚀 rocket from the Space Center.' : 'Take the ⛴️ ferry back to the city.'}</p>`, button: 'OK', onAction: () => ui.hide() });
     const armed = !local || !ch.steps.some(x => x.t === 'holdup' || x.t === 'shoot') || Object.keys(s.guns || {}).length;
     const blocked = !armed ? 'You\'ll need a gun for this one: try 🔫 Bullseye Guns.' : ch.needs ? ch.needs() : '';
@@ -4424,7 +4540,11 @@
       const done = w.story >= LOCAL_STORY.length;
       say(done ? `${X.name} story complete!` : `Chapter complete: ${ch.title}`, done ? 'This place is yours' : `${markerOf('story').name} has your next job`, 3.4, '#ffd54f');
       sfx.good();
-      if (done) Arcade.flag('getaway-local-story');
+      if (done) {
+        Arcade.flag('getaway-local-story');
+        if (meridianDone()) finale();
+        else ui.show({ title: `${STYLE.icon} ${X.name} is free`, html: `<p>${GC_EXPANSION.THREAD[WORLD_ID].outro}</p><p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>`, button: 'Keep playing', onAction: () => ui.hide() });
+      }
       persist();
       return;
     }
@@ -4437,7 +4557,7 @@
     Arcade.flag('getaway-story-1');
     if (s.story >= ACT1) Arcade.flag('getaway-story');
     if (ch.title === 'Ferry Tickets') tipLater = { t: 3.6, text: 'The ferry is yours', sub: 'Ride it to Port Sol from the ⛴️ Ferry Pier', force: true };
-    if (ch.final) { Arcade.flag('getaway-story2'); ui.show({ title: '👑 The End (for now)', html: `<p>${ACT2_TEXT.ending}</p><p class="gc-cash">${money(ch.reward)}</p>`, button: 'Keep playing', onAction: () => ui.hide() }); }
+    if (ch.final) { Arcade.flag('getaway-story2'); if (meridianDone()) finale(); else ui.show({ title: '👑 Tranquility is yours', html: `<p>${ACT2_TEXT.ending}</p><p class="gc-cash">${money(ch.reward)}</p>`, button: 'Keep playing', onAction: () => ui.hide() }); }
     persist();
     if (ch.launch) travel('moon', 'rocket');
   }
@@ -5140,26 +5260,75 @@
     s.cash -= fare;
     return travel(to, via);
   }
+  // A place's story so far: [chapters done, chapters in all].
+  function storyOf(id) {
+    if (PLACES[id]) return [(id === WORLD_ID ? s.wx[id] : s.wx[id] || {}).story || 0, PLACES[id].story(0).length];
+    // The first three share one story, told across all of them.
+    const mine = STORY.map((c, i) => i).filter(i => (STORY[i].world || 'city') === id);
+    return [mine.filter(i => (s.story || 0) > i).length, mine.length];
+  }
+  const placeIcon = id => (PLACES[id] ? PLACES[id].icon : { city: '🌆', port: '🏝️', moon: '🌑' }[id]);
+  // The chart: the globe on top, the moon in its own strip of sky underneath.
+  const MOON_PINS = { moon: [112, 292], farside: [210, 276], shackle: [308, 296] };
+  const pinAt = id => MOON_PINS[id] || [GC_EXPANSION.MAP[id][0] * 4, GC_EXPANSION.MAP[id][1] * 2.35];
+  function worldChart(via) {
+    const land = [
+      'M18 70 Q40 40 95 52 Q150 62 148 100 Q175 130 156 165 Q125 175 128 208 Q96 228 78 192 Q30 180 34 140 Q6 112 18 70Z',
+      'M150 14 Q196 2 236 22 Q262 56 242 92 Q250 142 216 160 Q176 168 176 132 Q154 94 170 66 Q140 40 150 14Z',
+      'M276 52 Q322 40 372 66 Q392 98 356 112 Q336 140 320 150 Q334 176 308 196 Q268 192 276 158 Q258 108 276 52Z',
+    ].map(d => `<path d="${d}" fill="#2f5d46" stroke="#79a97f" stroke-width="1.5"/>`).join('');
+    const grid = [40, 80, 120, 160, 200].map(y => `<path d="M0 ${y}H400"/>`).join('') + [50, 100, 150, 200, 250, 300, 350].map(x => `<path d="M${x} 0V232"/>`).join('');
+    const sky = Array.from({ length: 46 }, (_, i) => `<circle cx="${(i * 89) % 397}" cy="${240 + (i * 37) % 96}" r="${i % 7 ? 0.7 : 1.3}"/>`).join('');
+    // Dashed lines to everywhere you can go from where you are.
+    const [hx, hy] = pinAt(WORLD_ID);
+    const routes = Object.keys(GC_EXPANSION.MAP).filter(id => canFly(id, via)).map(id => {
+      const [x, y] = pinAt(id);
+      return `<path d="M${hx} ${hy} Q${(hx + x) / 2} ${(hy + y) / 2 - Math.hypot(x - hx, y - hy) * 0.2} ${x} ${y}"/>`;
+    }).join('');
+    const pins = Object.keys(GC_EXPANSION.MAP).map(id => {
+      const [x, y] = pinAt(id), here = id === WORLD_ID, shut = locked(id), [done, all] = storyOf(id);
+      const ring = here ? '#ffd54f' : shut ? '#78909c' : done >= all ? '#9be37a' : isMoon(id) ? '#ce93d8' : '#4fc3f7';
+      return `<g data-pin="${id}" style="cursor:pointer"><title>${WORLDS[id].name}: ${shut || `story ${done} of ${all}`}</title>
+        ${here ? `<circle cx="${x}" cy="${y}" r="17" fill="none" stroke="#ffd54f" stroke-width="1.5"><animate attributeName="r" values="14;21;14" dur="2s" repeatCount="indefinite"/></circle>` : ''}
+        <circle cx="${x}" cy="${y}" r="12" fill="#101820" stroke="${ring}" stroke-width="2.5"/>
+        <text x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="13" opacity="${shut ? 0.45 : 1}">${shut ? '🔒' : placeIcon(id)}</text>
+        <text x="${x}" y="${y + 23}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">${id === 'moon' ? 'Tranquility' : WORLDS[id].name}</text></g>`;
+    }).join('');
+    return `<svg viewBox="0 0 400 336" role="img" aria-label="World map of ten cities and three moon colonies" style="width:100%;display:block;border-radius:10px;background:#123a5a">
+      <g stroke="#ffffff14" fill="none">${grid}</g>${land}
+      <rect y="232" width="400" height="104" fill="#120d24"/><g fill="#fff9">${sky}</g>
+      <ellipse cx="210" cy="372" rx="250" ry="112" fill="#4a4a56" stroke="#8d8d9c"/>
+      <text x="8" y="247" font-size="9" font-weight="700" fill="#ce93d8">THE MOON</text>
+      <g stroke="#ffd54f" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity="0.55">${routes}</g>${pins}</svg>`;
+  }
   function worldMapPanel(via) {
     const why = via ? travelBlock() : '';
-    const pins = Object.entries(GC_EXPANSION.MAP).map(([id, [x, y]]) => {
-      const here = id === WORLD_ID, shut = locked(id);
-      return `<circle cx="${x * 4}" cy="${y * 2.4}" r="${here ? 8 : 5}" fill="${here ? '#ffd54f' : shut ? '#607d8b' : isMoon(id) ? '#ce93d8' : '#4fc3f7'}" stroke="#000"/><text x="${x * 4}" y="${y * 2.4 + 16}" text-anchor="${x > 88 ? 'end' : 'middle'}" font-size="10" fill="#fff">${WORLDS[id].name}</text>`;
-    }).join('');
     const rows = Object.keys(GC_EXPANSION.MAP).map(id => {
-      const x = PLACES[id], shut = locked(id), here = id === WORLD_ID, fare = flightFare(id, via);
+      const x = PLACES[id], shut = locked(id), here = id === WORLD_ID, fare = flightFare(id, via), [done, all] = storyOf(id);
       const info = x ? `${x.police.name} · ${x.blurb}` : { city: 'Home turf: Vinnie\'s story and six heists', port: 'Sun, sea and the Tidewater Crew', moon: 'Low gravity, no police' }[id];
-      return `<div class="gc-row"><span class="gc-ico">${x ? x.icon : { city: '🌆', port: '🏝️', moon: '🌑' }[id]}</span><span class="gc-info"><b>${WORLDS[id].name}</b>${here ? '<em>You are here</em>' : ''}<small>${shut || info}</small></span>
+      return `<div class="gc-row" data-row="${id}"><span class="gc-ico">${placeIcon(id)}</span><span class="gc-info"><b>${WORLDS[id].name}</b>${here ? '<em>You are here</em>' : ''}<small>${shut || info}</small><small>📖 ${x ? 'Local story' : 'Main story'} ${done}/${all}${done >= all ? ' ✓' : ''}</small></span>
         ${canFly(id, via) ? `<button class="btn gc-buy" type="button" data-fly="${id}" ${why || s.cash < fare ? 'disabled' : ''}>${money(fare)}</button>` : ''}</div>`;
     }).join('');
     ui.show({
       title: via === 'rocket' ? '🚀 Where to?' : via ? '🛫 Departures' : '🗺️ World map',
-      html: `<svg viewBox="0 0 400 240" role="img" aria-label="World map of ten cities and three moon colonies" style="width:100%;background:#10304a;border-radius:10px"><rect x="320" y="4" width="76" height="62" rx="8" fill="#1a1030"/>${pins}</svg>
+      html: `${worldChart(via)}
+        <p class="muted-note">Tap a pin for details. Gold: you are here. Green: story finished.</p>
+        <p class="muted-note">Meridian branches closed: ${branches()} of ${Object.keys(PLACES).length}</p>
         <p class="gc-cash">${money(s.cash)}</p>${why ? `<p style="color:#ff8a80">${why}</p>` : ''}<div class="gc-list">${rows}</div>${via && (live.on || pub) ? '<p class="muted-note">Flying leaves the online city.</p>' : ''}${via ? '' : '<p class="muted-note">Fly from any 🛫 airbase.</p>'}`,
       // On a launch pad the main button is the ride home to Port Sol.
       button: via === 'rocket' && !why ? 'Return to Port Sol' : 'Close',
       onAction: () => { if (!(via === 'rocket' && fly('port', via))) ui.hide(); },
-      onRender: panel => panel.querySelectorAll('[data-fly]').forEach(b => b.addEventListener('click', () => fly(b.dataset.fly, via))),
+      onRender: panel => {
+        panel.querySelectorAll('[data-fly]').forEach(b => b.addEventListener('click', () => fly(b.dataset.fly, via)));
+        // A pin only jumps to its card: the fare button is what spends money.
+        panel.querySelectorAll('[data-pin]').forEach(pin => pin.addEventListener('click', () => {
+          panel.querySelectorAll('[data-row]').forEach(row => {
+            const on = row.dataset.row === pin.dataset.pin;
+            row.style.outline = on ? '2px solid #ffd54f' : '';
+            if (on) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          });
+        }));
+      },
     });
   }
   function openCasino(m) {
@@ -5198,55 +5367,55 @@
       {
         "who": "Vinnie",
         "lines": [
-          "Your name is on every front page in town.",
-          "\"Smart crooks own property, kid. Buy a place at Skyline Realty, then swing back.\""
+          "Your name is on every front page in town. So is Kane's. The company that paid him isn't mentioned once.",
+          "\"Meridian will come looking, kid. Own a door they can't kick in: buy a place at Skyline Realty, then swing back.\""
         ]
       },
       {
         "who": "Mara",
         "lines": [
-          "\"The Tidewater Crew from Port Sol is shipping stolen cars. Tonight it's a marked Bulldog 4x4.\"",
-          "\"Snag it, keep it pristine, and drop it at the Export Docks. Then the ferry's yours.\""
+          "\"I traced Kane's pay. Meridian sends it through the Tidewater Crew in Port Sol, who ship them stolen cars.\"",
+          "\"Tonight's cargo is a marked Bulldog 4x4. Grab it, drop it at the Export Docks, and their ferry pass is yours.\""
         ]
       },
       {
         "who": "Captain Inez",
         "lines": [
           "Port Sol's market bustles under bright awnings; police hover like curious gulls.",
-          "\"Captain Inez. Hit a shop, lose the cuffs, then buzz me back here at the Lighthouse Cafe.\""
+          "\"Captain Inez. Mara says you're after Meridian. Show me first: hit a shop, lose the cuffs, then meet me at the Lighthouse Cafe.\""
         ]
       },
       {
         "who": "Captain Inez",
         "lines": [
-          "\"You cracked Tidewater's yacht vault? Ha! Now every cop they pay is coming for you.\"",
-          "\"Shake off the patrols and come back. Then I'll introduce you to a friend.\""
+          "\"You cracked Tidewater's yacht vault? That was Meridian's money. Every cop they pay is coming for you.\"",
+          "\"Shake off the patrols and come back. There's someone who knows where the money goes.\""
         ]
       },
       {
         "who": "Dr. Juno Park",
         "lines": [
-          "A woman in a lab coat taps a rocket blueprint. \"Dr. Juno Park. Tidewater stole my launch money.\"",
-          "\"My guidance chip is in a Pip Compact they swiped. Bring it to the Space Center, then lose the bribed cruisers.\""
+          "\"Dr. Juno Park. I built Meridian's rockets until Director Voss took my launch money and my seat.\"",
+          "\"My guidance chip is in a Pip Compact that Tidewater swiped. Bring it to the Space Center, then lose the bribed cruisers.\""
         ]
       },
       {
         "who": "Dr. Juno Park",
         "lines": [
-          "\"Launch is a go, but Tidewater tipped off the police. Survive the chase.\"",
-          "\"Lose them all and get to the pad before they close the gates!\""
+          "\"Voss runs Meridian from the Moon, out of reach of every newspaper. Not out of reach of us.\"",
+          "\"Tidewater tipped off the police. Lose them all and get to the pad before they close the gates!\""
         ]
       },
       {
         "who": "Dr. Juno Park",
         "lines": [
           "Moon dust drifts past the rover. Juno's voice crackles over the radio.",
-          "\"Five moon rocks, one low-gravity stunt, then back to Moon Base. One small drive for you!\""
+          "\"Meridian mines this place. Five rocks for proof, one low-gravity stunt past their sensors, then back to Moon Base.\""
         ]
       }
     ],
-    "ending": "\"From the diner to the Moon. Not bad for a pedestrian. The galaxy's your playground now, King.\"",
-    "portIntro": "\"Welcome ashore, speedster! The island's streets are yours. Prove it.\""
+    "ending": "\"From the diner to the Moon. Voss has bolted for the far side, and Meridian still has branches in other towns and colonies. Close every one, King.\"",
+    "portIntro": "\"Welcome ashore, speedster. Meridian's cars leave from these docks. Let's change that.\""
   };
   const ACT2 = [
     { title: 'Headlines', world: 'city', reward: 3000,
@@ -5980,7 +6149,7 @@
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
     storyPanel, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
-    CARS, carSprite, WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
+    CARS, carSprite, nextStep, mapClick, hintTarget, get waypoint() { return waypoint; }, WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
     worldProgress, clearStars, onPvp, setPvp, setDuty, bountyOf, saveView, checkRamps, sprintGate, footSpeed, get sprinting() { return sprinting; },
     ghostHelis, news, alerts, reportCrime, get friend() { return friend; }, get tracers() { return tracers; },
   };

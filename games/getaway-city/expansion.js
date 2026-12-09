@@ -65,7 +65,7 @@ const GC_EXPANSION = (() => {
       heists: heistSet('mirage', 'timed', 1.4, [['Chip Counting Room', '🪙'], ['Magician\'s Prop Vault', '🎩'], ['The Grand Mirage Cage', '💎']]),
       story: h => [
         ch('House Rules', 'Lucky Lou', 7000, ['"In the Flats the house always wins, friend. Unless the house is us."', '"Bring me a Mirage Roadster. I like to arrive loudly."'], [steal('roadster', 'Steal the marked Mirage Roadster'), deliver('story', "Bring it to Lou's Lounge")]),
-        ch('Marked Cards', 'Dealer Dee', 11000, ['"Sal Monte runs the strip with a stacked deck."', '"Empty his counting room. He\'ll notice."'], [job(h, 'Pull off the Chip Counting Room heist'), to('story', "Back to Lou's")]),
+        ch('Marked Cards', 'Dealer Dee', 11000, ['"Sal Monte runs the strip for Meridian, with a stacked deck."', '"Empty his counting room. He\'ll notice."'], [job(h, 'Pull off the Chip Counting Room heist'), to('story', "Back to Lou's")]),
         ch('Sal\'s Muscle', 'Lucky Lou', 14000, ['"Sal knows. His security boys are warming up their engines."', '"Break three of their cruisers and vanish."'], [heat(3, "Sal's security!"), shoot(3), lose('Lose Strip Security'), to('story', "Back to Lou's")]),
         ch('Break the Bank', 'Lucky Lou', 60000, ['"One last hand. The Grand Mirage cage, all of it."', '"Then the strip has a new owner."'], [job(h + 2, 'Crack The Grand Mirage Cage'), to('casino', 'Walk into The Grand Mirage like you own it')]),
       ],
@@ -144,7 +144,7 @@ const GC_EXPANSION = (() => {
       places: { hideout: 'Lava Tube Den', story: 'The Hot Pot', casino: 'Inferno Slots', police: 'Defense Bunker' },
       heists: heistSet('cinder', 'hot', 1.3, [['Obsidian Dealer', '🪨'], ['Geothermal Payroll', '♨️'], ['Magma Diamond Lab', '🔺']]),
       story: h => [
-        ch('Hot Start', 'Pele Kane', 7000, ['"My cousin was the detective. I\'m the fun one."', '"Get me a Cinder Hot Rod."'], [steal('hotrod', 'Steal the marked Hot Rod'), deliver('story', 'Bring it to The Hot Pot')]),
+        ch('Hot Start', 'Pele Kane', 7000, ['"Detective Kane? My cousin. He took Meridian\'s money. I won\'t."', '"Get me a Cinder Hot Rod."'], [steal('hotrod', 'Steal the marked Hot Rod'), deliver('story', 'Bring it to The Hot Pot')]),
         ch('Payday', 'Pele Kane', 11000, ['"The plant docked the crew\'s wages. Give them back."'], [job(h + 1, 'Take the Geothermal Payroll'), lose('Lose Civil Defense'), to('story', 'Share it out')]),
         ch('Evacuation Drill', 'Foreman Ito', 14000, ['"Civil Defense loves a drill. Give them a big one."'], [heat(4, 'Evacuate!'), shoot(3), lose('Slip the cordon'), to('docks', 'Meet at the docks')]),
         ch('Eruption', 'Pele Kane', 60000, ['"The mountain\'s waking. Nobody will watch the diamond lab tonight."'], [job(h + 2, 'Raid the Magma Diamond Lab'), heat(5, 'Roadblocks everywhere!'), lose('Outrun the eruption'), to('story', 'Back to the Hot Pot')]),
@@ -193,7 +193,7 @@ const GC_EXPANSION = (() => {
       places: { hideout: 'Airlock Bunk', story: 'Drill Bay Nine', casino: 'The Zero-G Lounge', police: 'Security Dome' },
       heists: heistSet('farside', 'timed', 1.8, [['Ration Locker', '🥫'], ['Helium-3 Silo', '⚗️'], ['Director\'s Isotope Safe', '☢️']]),
       story: h => [
-        ch('Short Rations', 'Chief Okoro', 15000, ['"The Director cut our rations and kept the key."'], [job(h, 'Open the Ration Locker'), to('story', 'Feed the drill crew')]),
+        ch('Short Rations', 'Chief Okoro', 15000, ['"Director Voss cut our rations and kept the key."'], [job(h, 'Open the Ration Locker'), to('story', 'Feed the drill crew')]),
         ch('Dust Samples', 'Chief Okoro', 18000, ['"We need ore samples the company can\'t see. Four of them."'], [{ t: 'rocks', n: 4, label: 'Collect 4 crystals' }, to('story', 'Back to Drill Bay Nine')]),
         ch('Mutiny', 'Chief Okoro', 90000, ['"Take the isotopes and the Director has nothing to sell."'], [job(h + 2, "Crack the Director's Isotope Safe"), heat(4, 'Colony Security!'), lose('Lose them in the craters'), to('story', 'The colony is yours')]),
       ],
@@ -221,5 +221,20 @@ const GC_EXPANSION = (() => {
     moon: [88, 7], farside: [93, 21], shackle: [85, 15],
   };
 
-  return { CARS, PLACES, MAP, TWIST_TEXT };
+  // The one story behind them all: Director Voss's company, Meridian.
+  const THREAD = {
+    mirage: { intro: 'A text from Mara: "Meridian owns Strip Security. Sal Monte is their man here. Take the strip off him."', outro: 'Sal\'s books show where the take went every Friday: Meridian. Not any more.' },
+    frost: { intro: 'A text from Mara: "Chief Halvorsen\'s heavy cruisers are a Meridian gift. His gold is their winter reserve."', outro: 'Meridian\'s winter reserve is gone, and Halvorsen is suddenly very quiet.' },
+    neon: { intro: 'A text from Mara: "This is where Meridian keeps its records. Every debt, every bribe. Stay invisible."', outro: 'The Core is wiped. Meridian can no longer prove anyone owes them a thing.' },
+    bayou: { intro: 'A text from Mara: "The sheriff takes Meridian money off the Riverboat Queen. Mama Odile knows the water."', outro: 'No more Friday envelopes. The sheriff has gone back to fishing.' },
+    alpine: { intro: 'A text from Mara: "Meridian hides its savings in a numbered account up here. Be polite about it."', outro: 'Account 7731 was Meridian\'s nest egg. The banker has resigned, discreetly.' },
+    cinder: { intro: 'A text from Mara: "Meridian owns the geothermal plant and the diamond lab under the volcano."', outro: 'Meridian\'s lasers are out of diamonds, and the crew has its wages.' },
+    jade: { intro: 'A text from Mara: "Meridian ships through this harbor under a seal that isn\'t theirs. Find the real one."', outro: 'Without the true seal, not one Meridian crate clears the harbor.' },
+    iron: { intro: 'A text from Mara: "The owner of Ironvale is a Meridian shareholder. His police are on their books."', outro: 'The town is paid, and Meridian has lost its foundry.' },
+    farside: { intro: 'Juno on the radio: "Voss ran here from Tranquility. The isotopes are the last thing paying Meridian\'s bills."', outro: 'Voss\'s isotopes are gone. Whatever branches are left have no money coming.' },
+    shackle: { intro: 'Juno on the radio: "Meridian bounces its orders off a dead relay near this crater. Imani can find it."', outro: 'The telescope found the relay, and Imani switched it off. Meridian\'s branches can\'t hear Voss any more.' },
+  };
+  const FINALE = 'Every branch is closed and Tranquility is yours. Director Voss steps off the last shuttle into a crowd of reporters, waving a ledger nobody wants to pay. Vinnie raises a coffee: "Meridian\'s done, King. All because you stole a sedan."';
+
+  return { CARS, PLACES, MAP, TWIST_TEXT, THREAD, FINALE };
 })();
