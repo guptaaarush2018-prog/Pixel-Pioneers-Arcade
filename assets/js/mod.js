@@ -1,5 +1,5 @@
-/* Mod page: chat reports, recent chat, muted players and a database cleaner, for the accounts in
-   ARCADE_CONFIG.admins.
+/* Mod page: chat reports, recent chat, muted players, leaderboards (with a scan for scores over
+   their ceiling), the anticheat log and a database cleaner, for the accounts in ARCADE_CONFIG.admins.
    The database rules list the same accounts, so for anyone else every action here is refused. */
 (async () => {
   const page = document.getElementById('page');
@@ -16,11 +16,18 @@
   page.innerHTML = `
     <div class="page-head">
       <h1>Mod</h1>
-      <p>Reported chat messages, recent chat and muted players. Chat messages clear themselves after a day.</p>
+      <p>Reported chat messages, recent chat, muted players and the leaderboards. Chat messages clear themselves after a day.</p>
     </div>
     <section class="box"><div class="section-head"><h2>Reports</h2><button class="btn secondary" type="button" data-refresh>Refresh</button></div><div id="reports"></div></section>
     <section class="box"><div class="section-head"><h2>Muted players</h2></div><div id="bans"></div></section>
     <section class="box"><div class="section-head"><h2>Recent chat</h2></div><div id="chat"></div></section>
+    <section class="box"><div class="section-head"><h2>Leaderboards</h2></div>
+      <p class="board-note">Look through any board and delete scores that can't be real. A score over the board's ceiling is marked: the rules refuse those now, so it got in before the ceilings were published. There is no undo.</p>
+      <div class="row"><select id="board-pick"></select><button class="btn secondary" type="button" data-scan>Scan every board</button></div>
+      <div id="scores"></div></section>
+    <section class="box"><div class="section-head"><h2>Anticheat log</h2><button class="btn secondary" type="button" data-cheat-refresh>Refresh</button></div>
+      <p class="board-note">Getaway City scores are checked payout by payout on the game server. When a payout can't happen in the game, the server wipes that player's score and logs it here.</p>
+      <div id="cheatlog"></div></section>
     <section class="box"><div class="section-head"><h2>Database</h2></div>
       <p class="board-note">Remove hacked or junk entries. Open a collection, then delete one entry or a whole group. There is no undo.</p>
       <div id="db"></div></section>`;
@@ -105,10 +112,94 @@
     wire(box);
   }
 
+  // ---------- Leaderboards ----------
+  // Every board: the catalog's games, their extra boards, and whatever else the database holds
+  // (Pocket Racer's lap boards). Ceilings come from the same file the rules are built from.
+  const caps = await fetch('tools/anticheat/caps.json', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+  const ceilingOf = game => {
+    if (!caps) return Infinity;
+    const c = caps.games[game] || Object.entries(caps.prefixes).find(([p]) => game.startsWith(p))?.[1] || caps.default;
+    return c.server ? Infinity : c.max;
+  };
+  const titles = Object.fromEntries((window.CATALOG || []).filter(g => !g.url).map(g => [g.id, g.title]));
+  const boardList = Object.keys(await Online.get('scores', '?shallow=true').catch(() => ({})) || {}).sort((a, b) => (titles[a] || a).localeCompare(titles[b] || b));
+  const pick = document.getElementById('board-pick');
+  pick.innerHTML = boardList.map(id => `<option value="${esc(id)}">${esc(titles[id] || id)}</option>`).join('');
+  pick.value = boardList.includes('getaway-city') ? 'getaway-city' : boardList[0] || '';
+  const fmt = n => Number(n).toLocaleString();
+
+  // Two clicks to delete: the first arms the button.
+  function armed(b) {
+    if (b.dataset.armed) return true;
+    b.dataset.armed = '1';
+    b.textContent = 'Click again to confirm';
+    return false;
+  }
+  async function wipeEverywhere(id) {
+    // Every board this player is on. Deleting where they have nothing is harmless.
+    await Promise.all(boardList.map(g => Online.remove(`scores/${g}/${id}`)));
+  }
+  function scoreRow(game, r, cap) {
+    const over = r.score > cap;
+    return `<li><div class="row"><span style="flex:1;overflow-wrap:anywhere"><b>${esc(r.name || '?')}</b> · ${esc(titles[game] || game)} · <b${over ? ' style="color:#ff8a80"' : ''}>${fmt(r.score)}</b>${over ? ` · over the ceiling (${fmt(cap)})` : ''}${r.t ? ` · ${when(r.t)}` : ''}</span>
+      <button class="btn" type="button" data-wipe-score="${esc(game)}/${esc(r.id)}">Delete</button>
+      <button class="btn secondary" type="button" data-wipe-all="${esc(r.id)}" title="Remove this player from every leaderboard">Delete everywhere</button></div></li>`;
+  }
+  function wireScores(root, again) {
+    root.querySelectorAll('[data-wipe-score]').forEach(b => b.addEventListener('click', () => armed(b) && act(() => Online.remove(`scores/${b.dataset.wipeScore}`).then(again), b)));
+    root.querySelectorAll('[data-wipe-all]').forEach(b => b.addEventListener('click', () => armed(b) && act(() => wipeEverywhere(b.dataset.wipeAll).then(again), b)));
+  }
+  async function showBoard() {
+    const box = document.getElementById('scores'), game = pick.value;
+    if (!game) return void (box.innerHTML = '<p class="board-note">No boards yet.</p>');
+    const list = await Online.top(game, 100).catch(() => null);
+    const cap = ceilingOf(game);
+    box.innerHTML = !list ? '<p class="board-note">Couldn\'t read that board.</p>' : list.length
+      ? `<ul class="mod-list">${list.map(r => scoreRow(game, r, cap)).join('')}</ul>` : '<p class="board-note">Nobody on this board yet.</p>';
+    wireScores(box, showBoard);
+  }
+  async function scan() {
+    // Every score over its board's ceiling, across the whole arcade.
+    const box = document.getElementById('scores');
+    box.innerHTML = '<p class="board-note">Scanning…</p>';
+    const all = await Online.get('scores').catch(() => null);
+    const found = [];
+    for (const [game, rows] of Object.entries(all || {})) {
+      const cap = ceilingOf(game);
+      for (const [id, v] of Object.entries(rows || {})) if (v && v.score > cap) found.push({ game, cap, r: { id, name: v.name, score: v.score, t: v.t } });
+    }
+    found.sort((a, b) => b.r.score / b.cap - a.r.score / a.cap);
+    box.innerHTML = `<p class="board-note">${found.length ? `${found.length} score${found.length > 1 ? 's' : ''} over the ceiling.` : 'Every score is under its ceiling.'} <button class="btn secondary" type="button" data-back>Back to the board</button></p>
+      ${found.length ? `<ul class="mod-list">${found.map(f => scoreRow(f.game, f.r, f.cap)).join('')}</ul>` : ''}`;
+    box.querySelector('[data-back]').addEventListener('click', showBoard);
+    wireScores(box, scan);
+  }
+  pick.addEventListener('change', showBoard);
+  page.querySelector('[data-scan]').addEventListener('click', scan);
+  showBoard();
+
+  // ---------- Anticheat log ----------
+  async function showCheats() {
+    const box = document.getElementById('cheatlog');
+    const log = await Online.get('cheatlog', `?orderBy=${encodeURIComponent('"$key"')}&limitToLast=100`).catch(() => undefined);
+    if (log === undefined) return void (box.innerHTML = '<p class="board-note">Couldn\'t read the log. Did you publish the latest database rules?</p>');
+    const rows = Object.entries(log || {}).map(([key, v]) => ({ key, ...v })).sort((a, b) => (b.t || 0) - (a.t || 0));
+    box.innerHTML = rows.length ? `<ul class="mod-list">${rows.map(r => `
+      <li><span class="mod-meta"><b>${esc(r.name || r.uid || '?')}</b> · ${esc(titles[r.game] || r.game || '')} · ${fmt(r.score || 0)} wiped · ${r.t ? when(r.t) : ''}</span>
+        <p class="mod-text">${esc(r.reason || '')}</p>
+        <div class="row"><button class="btn secondary" type="button" data-clear-cheat="${esc(r.key)}">Dismiss</button>
+          ${r.uid ? `<button class="btn secondary" type="button" data-wipe-all="${esc(r.uid)}">Delete all their scores</button>` : ''}</div></li>`).join('')}</ul>`
+      : '<p class="board-note">Nothing caught yet.</p>';
+    box.querySelectorAll('[data-clear-cheat]').forEach(b => b.addEventListener('click', () => act(() => Online.remove(`cheatlog/${b.dataset.clearCheat}`).then(showCheats), b)));
+    wireScores(box, showCheats);
+  }
+  page.querySelector('[data-cheat-refresh]').addEventListener('click', showCheats);
+  showCheats();
+
   // ---------- Database cleaner ----------
   // Reads keys only (shallow), so opening a big collection stays cheap. The rules allow admins to
   // delete, never to write, so nothing here can forge an entry.
-  const COLLECTIONS = ['scores', 'profiles', 'names', 'codes', 'ghosts', 'pghosts', 'kingdoms', 'kinbox', 'invites', 'lobby', 'presence', 'chat', 'chatban', 'reports', 'oddball', 'trainrec'];
+  const COLLECTIONS = ['scores', 'profiles', 'names', 'codes', 'ghosts', 'pghosts', 'kingdoms', 'kinbox', 'invites', 'lobby', 'presence', 'chat', 'chatban', 'reports', 'oddball', 'trainrec', 'ledger', 'cheatlog'];
   let at = [];                      // where we are: ['scores', 'getaway-city']
   const url = parts => parts.map(encodeURIComponent).join('/');
 

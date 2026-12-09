@@ -1,0 +1,302 @@
+{
+ "note": "Score ceilings per board (built into database.rules.json by tools/anticheat/rules.js). max: the highest believable score. first/perSec/burst, for running-total games: a first post can be at most `first`; after that a score can grow by at most burst + perSec x seconds since the last post. server: the game server writes this board and browsers can't.",
+ "default": {
+  "max": 1000000
+ },
+ "prefixes": {
+  "prt-": {
+   "max": 9996000,
+   "note": "Pocket Racer lap boards store 10,000,000 minus the lap in ms: no lap under 4 s"
+  }
+ },
+ "games": {
+  "getaway-city": {
+   "server": true
+  },
+  "block-frontier": {
+   "max": 50000000,
+   "first": 150000,
+   "perSec": 83.33,
+   "burst": 25000
+  },
+  "zap-arena": {
+   "max": 100000
+  },
+  "pixel-pitch": {
+   "max": 30000
+  },
+  "hoop-duel": {
+   "max": 25000
+  },
+  "pocket-racer": {
+   "max": 60000
+  },
+  "blitz-bowl": {
+   "max": 150000
+  },
+  "ice-clash": {
+   "max": 60000
+  },
+  "apex-gp": {
+   "max": 60000
+  },
+  "grand-slam": {
+   "max": 50000
+  },
+  "putt-planet": {
+   "max": 40000
+  },
+  "helmet-havoc": {
+   "max": 50000
+  },
+  "light-trail": {
+   "max": 40000
+  },
+  "quick-draw": {
+   "max": 200000
+  },
+  "buzz-bout": {
+   "max": 200000
+  },
+  "beat-lane": {
+   "max": 6000000
+  },
+  "rune-rumble": {
+   "max": 50000
+  },
+  "realm-rivals": {
+   "max": 250000
+  },
+  "rampart": {
+   "max": 400000
+  },
+  "dice-delve": {
+   "max": 100000
+  },
+  "taco-tycoon": {
+   "max": 150000
+  },
+  "timber-haul": {
+   "max": 10000000000000,
+   "first": 8000000,
+   "perSec": 2000000,
+   "burst": 500000000
+  },
+  "sweet-works": {
+   "max": 30000
+  },
+  "gem-mine": {
+   "max": 15000000,
+   "first": 40000,
+   "perSec": 25,
+   "burst": 7500
+  },
+  "pocket-pet": {
+   "max": 40000
+  },
+  "crowd-rush": {
+   "max": 250000
+  },
+  "lane-rush": {
+   "max": 250000
+  },
+  "box-battle": {
+   "max": 500
+  },
+  "gravity-four": {
+   "max": 40000
+  },
+  "mega-tac-toe": {
+   "max": 40000
+  },
+  "chess": {
+   "max": 40000
+  },
+  "fleet-hunt": {
+   "max": 40000
+  },
+  "neon-noodle": {
+   "max": 40000
+  },
+  "block-bloom": {
+   "max": 150000
+  },
+  "crystal-swap": {
+   "max": 250000
+  },
+  "sudoku-siege": {
+   "max": 80000
+  },
+  "pixel-reveal": {
+   "max": 40000
+  },
+  "lantern-maze": {
+   "max": 200000
+  },
+  "brick-burst": {
+   "max": 300000
+  },
+  "comet-pinball": {
+   "max": 4000000
+  },
+  "type-storm": {
+   "max": 100000
+  },
+  "letter-lock": {
+   "max": 100000
+  },
+  "cloud-climber": {
+   "max": 80000
+  },
+  "stack-up": {
+   "max": 1500
+  },
+  "polarity-run": {
+   "max": 80000
+  },
+  "nova-barrage": {
+   "max": 15000000
+  },
+  "blackjack": {
+   "max": 500000
+  },
+  "video-poker": {
+   "max": 500000
+  },
+  "high-low": {
+   "max": 500000
+  },
+  "peak-run": {
+   "max": 500000
+  },
+  "orbit-weaver": {
+   "max": 100000
+  },
+  "deep-salvage": {
+   "max": 5000000
+  },
+  "market-mayhem": {
+   "max": 150000
+  },
+  "ricochet-rally": {
+   "max": 250000
+  },
+  "volt-grid": {
+   "max": 200000
+  },
+  "skipstone": {
+   "max": 400000
+  },
+  "chroma-burst": {
+   "max": 150000
+  },
+  "banner-siege": {
+   "max": 50000
+  },
+  "tide-turner": {
+   "max": 50000
+  },
+  "rush-line": {
+   "max": 50000
+  },
+  "rift-runner": {
+   "max": 15000000
+  },
+  "wisp-wardens": {
+   "max": 8000000
+  },
+  "last-lantern": {
+   "max": 2500000
+  },
+  "petal-patrol": {
+   "max": 1500000
+  },
+  "beast-arena": {
+   "max": 150000
+  },
+  "speck-spire": {
+   "max": 800000
+  },
+  "crown-clash": {
+   "max": 800000
+  },
+  "oddball": {
+   "max": 15000
+  },
+  "cloud-aces": {
+   "max": 400000
+  },
+  "broadside": {
+   "max": 250000
+  },
+  "merge-moons": {
+   "max": 400000
+  },
+  "turf-trail": {
+   "max": 150000
+  },
+  "outpost-rush": {
+   "max": 150000
+  },
+  "tankfield": {
+   "max": 400000
+  },
+  "crate-crew": {
+   "max": 250000
+  },
+  "lazy-lake": {
+   "max": 20000
+  },
+  "sprout-acres": {
+   "max": 500000000,
+   "first": 1500000,
+   "perSec": 833.33,
+   "burst": 250000
+  },
+  "shadow-step": {
+   "max": 200000
+  },
+  "bonk-brawl": {
+   "max": 80000
+  },
+  "doodle-duel": {
+   "max": 25000
+  },
+  "marble-path": {
+   "max": 150000
+  },
+  "byte-bot": {
+   "max": 150000
+  },
+  "tile-tumble": {
+   "max": 1000000
+  },
+  "mine-sweep": {
+   "max": 80000
+  },
+  "solitaire-suite": {
+   "max": 60000
+  },
+  "sky-obby": {
+   "max": 1500000
+  },
+  "inkwell-atlas": {
+   "max": 150000
+  },
+  "kart-kaboom": {
+   "max": 50000
+  },
+  "mimic-mansion": {
+   "max": 50000
+  },
+  "ramp-riot": {
+   "max": 1000000
+  },
+  "pocket-racer-stars": {
+   "max": 200
+  },
+  "rune-rumble-trophies": {
+   "max": 10000
+  }
+ }
+}

@@ -1,0 +1,687 @@
+{
+ "game": "getaway-city",
+ "seedCap": 25000000,
+ "worlds": {
+  "city": {},
+  "port": {},
+  "moon": {},
+  "mirage": {},
+  "frost": {},
+  "neon": {},
+  "bayou": {},
+  "alpine": {},
+  "cinder": {},
+  "jade": {},
+  "iron": {},
+  "farside": {},
+  "shackle": {}
+ },
+ "heists": [
+  {
+   "name": "Corner Store Safe",
+   "reward": 900,
+   "rest": 4,
+   "world": "city"
+  },
+  {
+   "name": "Jewel Box Display",
+   "reward": 2500,
+   "rest": 8,
+   "world": "city"
+  },
+  {
+   "name": "Gold Depot",
+   "reward": 6000,
+   "rest": 12,
+   "world": "city"
+  },
+  {
+   "name": "City Bank Vault",
+   "reward": 15000,
+   "rest": 20,
+   "world": "city"
+  },
+  {
+   "name": "Casino High Roller Cage",
+   "reward": 30000,
+   "rest": 25,
+   "world": "city"
+  },
+  {
+   "name": "Airport Bullion Run",
+   "reward": 50000,
+   "rest": 30,
+   "world": "city"
+  },
+  {
+   "name": "Marina Yacht Vault",
+   "reward": 40000,
+   "rest": 20,
+   "world": "port"
+  },
+  {
+   "name": "Port Sol Mint",
+   "reward": 65000,
+   "rest": 25,
+   "world": "port"
+  },
+  {
+   "name": "Tidewater Tower Penthouse",
+   "reward": 90000,
+   "rest": 35,
+   "world": "port"
+  },
+  {
+   "name": "Chip Counting Room",
+   "reward": 12600,
+   "rest": 8,
+   "world": "mirage"
+  },
+  {
+   "name": "Magician's Prop Vault",
+   "reward": 33600,
+   "rest": 16,
+   "world": "mirage"
+  },
+  {
+   "name": "The Grand Mirage Cage",
+   "reward": 72800,
+   "rest": 28,
+   "world": "mirage"
+  },
+  {
+   "name": "Fur Trader's Safe",
+   "reward": 10800,
+   "rest": 8,
+   "world": "frost"
+  },
+  {
+   "name": "Icebreaker Strongroom",
+   "reward": 28800,
+   "rest": 16,
+   "world": "frost"
+  },
+  {
+   "name": "Seed Vault",
+   "reward": 62400,
+   "rest": 28,
+   "world": "frost"
+  },
+  {
+   "name": "Data Kiosk",
+   "reward": 14400,
+   "rest": 8,
+   "world": "neon"
+  },
+  {
+   "name": "Holo Studio Servers",
+   "reward": 38400,
+   "rest": 16,
+   "world": "neon"
+  },
+  {
+   "name": "Zaibatsu Core",
+   "reward": 83200,
+   "rest": 28,
+   "world": "neon"
+  },
+  {
+   "name": "Bait Shop Lockbox",
+   "reward": 9000,
+   "rest": 8,
+   "world": "bayou"
+  },
+  {
+   "name": "Plantation Silver",
+   "reward": 24000,
+   "rest": 16,
+   "world": "bayou"
+  },
+  {
+   "name": "Riverboat Strongbox",
+   "reward": 52000,
+   "rest": 28,
+   "world": "bayou"
+  },
+  {
+   "name": "Watchmaker's Drawer",
+   "reward": 13500,
+   "rest": 8,
+   "world": "alpine"
+  },
+  {
+   "name": "Chocolatier's Safe",
+   "reward": 36000,
+   "rest": 16,
+   "world": "alpine"
+  },
+  {
+   "name": "Private Bank Deposit",
+   "reward": 78000,
+   "rest": 28,
+   "world": "alpine"
+  },
+  {
+   "name": "Obsidian Dealer",
+   "reward": 11700,
+   "rest": 8,
+   "world": "cinder"
+  },
+  {
+   "name": "Geothermal Payroll",
+   "reward": 31200,
+   "rest": 16,
+   "world": "cinder"
+  },
+  {
+   "name": "Magma Diamond Lab",
+   "reward": 67600,
+   "rest": 28,
+   "world": "cinder"
+  },
+  {
+   "name": "Spice Merchant's Chest",
+   "reward": 11700,
+   "rest": 8,
+   "world": "jade"
+  },
+  {
+   "name": "Silk Warehouse",
+   "reward": 31200,
+   "rest": 16,
+   "world": "jade"
+  },
+  {
+   "name": "Jade Emperor Museum",
+   "reward": 67600,
+   "rest": 28,
+   "world": "jade"
+  },
+  {
+   "name": "Foreman's Cashbox",
+   "reward": 10800,
+   "rest": 8,
+   "world": "iron"
+  },
+  {
+   "name": "Rail Yard Payroll",
+   "reward": 28800,
+   "rest": 16,
+   "world": "iron"
+  },
+  {
+   "name": "Owner's Foundry Vault",
+   "reward": 62400,
+   "rest": 28,
+   "world": "iron"
+  },
+  {
+   "name": "Ration Locker",
+   "reward": 16200,
+   "rest": 8,
+   "world": "farside"
+  },
+  {
+   "name": "Helium-3 Silo",
+   "reward": 43200,
+   "rest": 16,
+   "world": "farside"
+  },
+  {
+   "name": "Director's Isotope Safe",
+   "reward": 93600,
+   "rest": 28,
+   "world": "farside"
+  }
+ ],
+ "story": [
+  {
+   "name": "New Wheels",
+   "reward": 600,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "House Call",
+   "reward": 900,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Hardware",
+   "reward": 800,
+   "advance": 1500,
+   "world": "city"
+  },
+  {
+   "name": "Kane",
+   "reward": 1200,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Showroom Fresh",
+   "reward": 2500,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Blind Spots",
+   "reward": 3000,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Kane's File",
+   "reward": 15000,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Headlines",
+   "reward": 3000,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "Ferry Tickets",
+   "reward": 6000,
+   "advance": 0,
+   "world": "city"
+  },
+  {
+   "name": "New Port, New Rules",
+   "reward": 5000,
+   "advance": 0,
+   "world": "port"
+  },
+  {
+   "name": "Salt and Sirens",
+   "reward": 12000,
+   "advance": 0,
+   "world": "port"
+  },
+  {
+   "name": "Launch Window",
+   "reward": 15000,
+   "advance": 0,
+   "world": "port"
+  },
+  {
+   "name": "Liftoff",
+   "reward": 20000,
+   "advance": 0,
+   "world": "port"
+  },
+  {
+   "name": "Sea of Tranquility",
+   "reward": 50000,
+   "advance": 0,
+   "world": "moon"
+  },
+  {
+   "name": "Tyre Tracks",
+   "reward": 30000,
+   "advance": 0,
+   "world": "moon"
+  },
+  {
+   "name": "Drill Bay Nine",
+   "reward": 40000,
+   "advance": 0,
+   "world": "farside"
+  },
+  {
+   "name": "Last Transmission",
+   "reward": 45000,
+   "advance": 0,
+   "world": "shackle"
+  },
+  {
+   "name": "The Boat",
+   "reward": 50000,
+   "advance": 0,
+   "world": "port"
+  },
+  {
+   "name": "Where It Started",
+   "reward": 100000,
+   "advance": 0,
+   "world": "city"
+  }
+ ],
+ "side": {
+  "mirage": [
+   {
+    "name": "House Rules",
+    "reward": 7000,
+    "world": "mirage"
+   },
+   {
+    "name": "Marked Cards",
+    "reward": 11000,
+    "world": "mirage"
+   },
+   {
+    "name": "Sal's Muscle",
+    "reward": 14000,
+    "world": "mirage"
+   },
+   {
+    "name": "Break the Bank",
+    "reward": 60000,
+    "world": "mirage"
+   }
+  ],
+  "frost": [
+   {
+    "name": "Thin Ice",
+    "reward": 6000,
+    "world": "frost"
+   },
+   {
+    "name": "Cold Cash",
+    "reward": 9000,
+    "world": "frost"
+   },
+   {
+    "name": "Whiteout",
+    "reward": 13000,
+    "world": "frost"
+   },
+   {
+    "name": "The Long Night",
+    "reward": 55000,
+    "world": "frost"
+   }
+  ],
+  "neon": [
+   {
+    "name": "Ghost Signal",
+    "reward": 8000,
+    "world": "neon"
+   },
+   {
+    "name": "Street Tech",
+    "reward": 12000,
+    "world": "neon"
+   },
+   {
+    "name": "Blackout",
+    "reward": 16000,
+    "world": "neon"
+   },
+   {
+    "name": "Zero Day",
+    "reward": 75000,
+    "world": "neon"
+   }
+  ],
+  "bayou": [
+   {
+    "name": "Mud Run",
+    "reward": 5000,
+    "world": "bayou"
+   },
+   {
+    "name": "Sticky Fingers",
+    "reward": 8000,
+    "world": "bayou"
+   },
+   {
+    "name": "The Silver Spoon",
+    "reward": 12000,
+    "world": "bayou"
+   },
+   {
+    "name": "River's End",
+    "reward": 45000,
+    "world": "bayou"
+   }
+  ],
+  "alpine": [
+   {
+    "name": "Precision",
+    "reward": 7000,
+    "world": "alpine"
+   },
+   {
+    "name": "Tick Tock",
+    "reward": 10000,
+    "world": "alpine"
+   },
+   {
+    "name": "Discretion",
+    "reward": 15000,
+    "world": "alpine"
+   },
+   {
+    "name": "Numbered Account",
+    "reward": 65000,
+    "world": "alpine"
+   }
+  ],
+  "cinder": [
+   {
+    "name": "Hot Start",
+    "reward": 7000,
+    "world": "cinder"
+   },
+   {
+    "name": "Payday",
+    "reward": 11000,
+    "world": "cinder"
+   },
+   {
+    "name": "Evacuation Drill",
+    "reward": 14000,
+    "world": "cinder"
+   },
+   {
+    "name": "Eruption",
+    "reward": 60000,
+    "world": "cinder"
+   }
+  ],
+  "jade": [
+   {
+    "name": "Small Wheels",
+    "reward": 4000,
+    "world": "jade"
+   },
+   {
+    "name": "Saffron",
+    "reward": 8000,
+    "world": "jade"
+   },
+   {
+    "name": "Paper Dragon",
+    "reward": 12000,
+    "world": "jade"
+   },
+   {
+    "name": "The Emperor's Seal",
+    "reward": 55000,
+    "world": "jade"
+   }
+  ],
+  "iron": [
+   {
+    "name": "Clocking In",
+    "reward": 6000,
+    "world": "iron"
+   },
+   {
+    "name": "Heavy Haul",
+    "reward": 10000,
+    "world": "iron"
+   },
+   {
+    "name": "Strike",
+    "reward": 15000,
+    "world": "iron"
+   },
+   {
+    "name": "Foundry Night",
+    "reward": 55000,
+    "world": "iron"
+   }
+  ],
+  "farside": [
+   {
+    "name": "Short Rations",
+    "reward": 15000,
+    "world": "farside"
+   },
+   {
+    "name": "Dust Samples",
+    "reward": 18000,
+    "world": "farside"
+   },
+   {
+    "name": "Mutiny",
+    "reward": 90000,
+    "world": "farside"
+   }
+  ],
+  "shackle": [
+   {
+    "name": "Core Samples",
+    "reward": 20000,
+    "world": "shackle"
+   },
+   {
+    "name": "Long Jump",
+    "reward": 25000,
+    "world": "shackle"
+   },
+   {
+    "name": "First Light",
+    "reward": 40000,
+    "world": "shackle"
+   }
+  ]
+ },
+ "src": {
+  "stunt": {
+   "max": 13200,
+   "gap": 0.5
+  },
+  "crack": {
+   "keyed": "heists"
+  },
+  "heist": {
+   "keyed": "heists"
+  },
+  "story": {
+   "keyed": "story",
+   "gap": 5
+  },
+  "advance": {
+   "keyed": "story"
+  },
+  "side": {
+   "keyed": "side",
+   "gap": 5
+  },
+  "fare": {
+   "max": 1780,
+   "gap": 3
+  },
+  "pizza": {
+   "max": 80,
+   "gap": 0.3
+  },
+  "pizzaBonus": {
+   "max": 1200,
+   "gap": 10
+  },
+  "courier": {
+   "max": 110,
+   "gap": 0.3
+  },
+  "courierBonus": {
+   "max": 1360,
+   "gap": 10
+  },
+  "race": {
+   "max": 1200,
+   "gap": 15
+  },
+  "raceWin": {
+   "max": 500,
+   "gap": 10
+  },
+  "walkover": {
+   "max": 250,
+   "gap": 10
+  },
+  "pkg": {
+   "max": 600,
+   "gap": 0.2
+  },
+  "pkgAll": {
+   "max": 10000,
+   "gap": 30
+  },
+  "loot": {
+   "max": 2400,
+   "gap": 0.2
+  },
+  "sold": {
+   "max": 2700,
+   "gap": 1
+  },
+  "truck": {
+   "max": 900,
+   "gap": 0,
+   "window": {
+    "n": 8,
+    "sec": 40
+   }
+  },
+  "mob": {
+   "max": 60,
+   "gap": 0
+  },
+  "boss": {
+   "max": 5000,
+   "gap": 20
+  },
+  "shady": {
+   "max": 5375,
+   "gap": 10
+  },
+  "tow": {
+   "max": 950,
+   "gap": 3
+  },
+  "boost": {
+   "max": 10500,
+   "gap": 10
+  },
+  "rent": {
+   "max": 58200,
+   "budget": {
+    "perSec": 32.333333333333336,
+    "burst": 58200
+   }
+  },
+  "bounty": {
+   "max": 3600,
+   "gap": 6
+  },
+  "shook": {
+   "max": 1200,
+   "gap": 15
+  },
+  "backup": {
+   "max": 150,
+   "gap": 1.2
+  },
+  "chopper": {
+   "max": 300,
+   "gap": 1.2
+  }
+ }
+}

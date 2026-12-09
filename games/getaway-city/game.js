@@ -705,10 +705,13 @@
     Arcade.save(SAVE_KEY, saveView());
     if (WORLD_ID === 'city' && progressPct() >= 100) Arcade.flag('getaway-100');
   }
-  function earn(n, x, y, label) {
+  // src (and k, for a heist or chapter): what paid, so the game server can check it. The
+  // leaderboard counts only payouts the server has checked (see ledger.js).
+  function earn(n, x, y, label, src, k) {
     n = Math.round(n);
     s.cash += n;
     s.lifetime += n;
+    if (src) window.GCLedger?.earn(src, n, WORLD_ID, k);
     if (x !== undefined) pops.add(`${label ? label + ' ' : ''}+${money(n)}`, x, y, { color: '#9be37a', size: 20, life: 1.4, rise: 50 });
     sfx.cash();
   }
@@ -1138,7 +1141,7 @@
     const air = time - st.start, far = Math.hypot(car.x - st.x, car.y - st.y);
     const first = !s.stunts.includes(st.id);
     const pay = Math.round((far * 1.2 + air * 300) * (first ? 1 : 0.1));
-    earn(pay, car.x, car.y - 40, first ? 'New stunt!' : 'Stunt');
+    earn(pay, car.x, car.y - 40, first ? 'New stunt!' : 'Stunt', 'stunt');
     say(`STUNT JUMP · ${Math.round(far / 10)} m`, first ? `${air.toFixed(1)} s of air` : 'Already landed this one: find a new ramp for full pay', 1.8, '#ffd54f');
     if (first) {
       s.stunts.push(st.id);
@@ -1285,6 +1288,7 @@
             m.left = m.h.twist === 'timed' ? 100 : 0;
             m.worst = 1;
             s.heistNext[m.idx] = Date.now() + m.h.rest * 60000;
+            window.GCLedger?.earn('crack', 0, WORLD_ID, m.idx);   // the cool-down starts here
             addStars(m.h.stars);
             reportCrime('heist', m.target.name);
             say('Got the loot!', 'Lose every cop, then meet the fence at the drop point', 3, '#ffd54f');
@@ -1301,7 +1305,7 @@
           if (!m.warned) { say('The fence won\'t show with cops after you', 'Lose your wanted level first', 2.2, '#ff8a80'); m.warned = true; }
         } else {
           const pay = Math.round(m.h.reward * (m.h.twist === 'clean' ? 0.5 + 0.5 * m.worst : 1));
-          earn(pay, m.drop.x, m.drop.y - 50, m.h.name);
+          earn(pay, m.drop.x, m.drop.y - 50, m.h.name, 'heist', m.idx);
           s.heists++;
           s.heistDone[m.idx] = (s.heistDone[m.idx] || 0) + 1;
           Arcade.flag('getaway-heist');
@@ -1329,7 +1333,7 @@
           say('Passenger in', 'Take them to the yellow marker', 1.6, '#fff59d');
         } else {
           const pay = (m.fareBase + m.timer * 6 + (pc.hp / pc.T.hp) * 30) * (hasProp('cabs') ? 1.5 : 1);
-          earn(pay, pc.x, pc.y - 40, 'Fare');
+          earn(pay, pc.x, pc.y - 40, 'Fare', 'fare');
           m.fares++;
           m.earned += pay;
           s.fares++;
@@ -1343,12 +1347,12 @@
       const tgt = m.drops[m.done];
       if (Math.hypot(pc.x - tgt.x, pc.y - tgt.y) < 50 && speedOf(pc) < 90) {
         m.done++;
-        earn(80, pc.x, pc.y - 40, 'Delivered');
+        earn(80, pc.x, pc.y - 40, 'Delivered', 'pizza');
         m.earned += 80;
         sfx.pickup();
         if (m.done >= m.drops.length) {
           const bonus = Math.round(m.timer * 12);
-          earn(bonus, pc.x, pc.y - 70, 'Time bonus');
+          earn(bonus, pc.x, pc.y - 70, 'Time bonus', 'pizzaBonus');
           s.deliveries++;
           say('All pizzas delivered!', `${money(m.earned + bonus)} earned`, 2.6, '#9be37a');
           sfx.good();
@@ -1374,7 +1378,7 @@
           const rank = medal >= 0 ? medal : 3, better = rank < (raceRec().raceMedal ?? 3);
           const pay = Math.round((medal >= 0 ? [1200, 700, 350][medal] : 120) * (better ? 1 : 0.2));
           if (better) raceRec().raceMedal = rank;
-          earn(pay, pc.x, pc.y - 40, medal >= 0 ? names[medal] + (better ? ' (new best)' : '') : 'Finished');
+          earn(pay, pc.x, pc.y - 40, medal >= 0 ? names[medal] + (better ? ' (new best)' : '') : 'Finished', 'race');
           if (!raceRec().raceBest || m.t < raceRec().raceBest) raceRec().raceBest = m.t;
           if (medal === 0) Arcade.flag('getaway-race');
           say(medal >= 0 ? `${names[medal]} medal!` : 'Race finished', `${m.t.toFixed(2)} s · best ${raceRec().raceBest.toFixed(2)} s`, 3, medal === 0 ? '#ffd54f' : '#ffffff');
@@ -1712,7 +1716,8 @@
   function pause() {
     if (!overlayEl.hidden) return;
     persist();
-    ui.show({ title: 'Paused', html: `<p>${money(s.cash)} · lifetime ${money(s.lifetime)}</p>${progressHtml()}${live.on ? '<p class="muted-note">Your friend keeps playing while you\'re paused.</p>' : ''}${onlineHtml()}`, button: 'Resume', onAction: () => ui.hide(), onRender: p => {
+    const lg = window.GCLedger?.status(), board = lg === 'live' ? `🏆 Leaderboard: ${money(GCLedger.total() || 0)} checked` : lg === 'off' ? '' : '🏆 Leaderboard offline: earnings now don\'t count toward it';
+    ui.show({ title: 'Paused', html: `<p>${money(s.cash)} · lifetime ${money(s.lifetime)}</p>${board ? `<p class="muted-note">${board}</p>` : ''}${progressHtml()}${live.on ? '<p class="muted-note">Your friend keeps playing while you\'re paused.</p>' : ''}${onlineHtml()}`, button: 'Resume', onAction: () => ui.hide(), onRender: p => {
       viewButton(p, () => { ui.hide(); pause(); });
       wireOnline(p, () => { ui.hide(); pause(); });
       p.insertAdjacentHTML('beforeend', '<div class="menu" style="margin-top:8px"><button class="btn secondary" type="button" data-world>World map</button><button class="btn secondary" type="button" data-book>Story book (J)</button></div>');
@@ -2068,10 +2073,10 @@
       if (s.pkgs.includes(p.id)) continue;
       if (Math.hypot(p.x - here.x, p.y - here.y) < 26) {
         s.pkgs.push(p.id);
-        earn(ON_MOON ? 600 : WORLD_ID === 'city' ? 250 : 400, p.x, p.y - 30, `${WD.pkgIcon} ${s.pkgs.length}/${packages.length}`);
+        earn(ON_MOON ? 600 : WORLD_ID === 'city' ? 250 : 400, p.x, p.y - 30, `${WD.pkgIcon} ${s.pkgs.length}/${packages.length}`, 'pkg');
         sfx.pickup();
         if (s.pkgs.length >= 20) Arcade.flag('getaway-packages');
-        if (s.pkgs.length === packages.length) { earn(10000, p.x, p.y - 60, 'FOUND THEM ALL'); say(`Every ${WD.pkgName} found!`, '+$10,000', 3, '#ffd54f'); }
+        if (s.pkgs.length === packages.length) { earn(10000, p.x, p.y - 60, 'FOUND THEM ALL', 'pkgAll'); say(`Every ${WD.pkgName} found!`, '+$10,000', 3, '#ffd54f'); }
         persist();
       }
     }
@@ -3904,7 +3909,7 @@
     sfx.pickup();
     if (L.cash) {
       const n = Math.round(L.cash[0] + Math.random() * (L.cash[1] - L.cash[0]));
-      earn(n, undefined, undefined);
+      earn(n, undefined, undefined, undefined, 'loot');
       pops.add(`${L.icon} +${money(n)}`, player.x, player.y - 40, { color: '#9be37a', size: 18 });
       floatsIn.push({ text: `${L.icon} +${money(n)}`, x: l.x, y: l.y, t: 1.2 });
       if (L.holdup) { s.holdups = (s.holdups || 0) + 1; Arcade.flag('getaway-holdup'); }
@@ -4485,7 +4490,7 @@
       const b = drops[i];
       b.t -= dt;
       if (Math.hypot(b.x - here.x, b.y - here.y) < 32) {
-        earn(b.v, b.x, b.y - 30, '💰');
+        earn(b.v, b.x, b.y - 30, '💰', 'truck');
         sfx.pickup();
         drops.splice(i, 1);
         if (!drops.length) { s.trucks = (s.trucks || 0) + 1; Arcade.flag('getaway-armored'); persist(); }
@@ -4558,7 +4563,7 @@
     if (!(s.bag || []).length || stars) return false;
     const v = bagValue();
     s.bag = [];
-    earn(v, player.x, player.y - 40, 'Sold');
+    earn(v, player.x, player.y - 40, 'Sold', 'sold');
     persist();
     return true;
   }
@@ -4704,7 +4709,7 @@
       onAction: () => {
         ui.hide();
         if (blocked || mission) return;
-        if (ch.advance) earn(ch.advance, player.x, player.y - 40, 'Advance');
+        if (ch.advance) earn(ch.advance, player.x, player.y - 40, 'Advance', 'advance', at);
         mission = { kind: 'story', ch, local, steps: ch.steps.map(x => ({ ...x })), i: 0, label: ch.title };
         startStep();
       },
@@ -4744,7 +4749,7 @@
     if (m.local) {
       const w = s.wx[WORLD_ID];
       w.story = (w.story || 0) + 1;
-      earn(ch.reward, player.x, player.y - 40, ch.title);
+      earn(ch.reward, player.x, player.y - 40, ch.title, 'side', w.story - 1);
       const done = w.story >= LOCAL_STORY.length;
       say(done ? `${X.name} side quest complete!` : `Part complete: ${ch.title}`, done ? 'This place is yours' : `${markerOf('story').name} has your next job`, 3.4, '#ffd54f');
       sfx.good();
@@ -4756,7 +4761,7 @@
       return;
     }
     s.story = (s.story || 0) + 1;
-    earn(ch.reward, player.x, player.y - 40, ch.title);
+    earn(ch.reward, player.x, player.y - 40, ch.title, 'story', s.story - 1);
     const next = STORY[s.story];
     const where = !next ? '' : (next.world || 'city') !== WORLD_ID ? `Next chapter: ${WORLD_NAME(next.world)}` : `${markerOf('story').name} has your next job`;
     say(`Chapter complete: ${ch.title}`, s.story === ACT1 ? 'You are the Getaway King · ' + where : !next ? 'Meridian is finished' : where, 3.4, '#ffd54f');
@@ -4878,7 +4883,7 @@
     if (o.hp > 0) return;
     o.ko = 0.01;
     const pay = o.boss ? 5000 : 60;
-    earn(pay, o.x, o.y - 24, o.boss ? `${o.boss} is down!` : 'Knocked out');
+    earn(pay, o.x, o.y - 24, o.boss ? `${o.boss} is down!` : 'Knocked out', o.boss ? 'boss' : 'mob');
     if (o.boss) { s.bosses = (s.bosses || 0) + 1; sfx.good(); shake.add(0.4); }
   }
   function hurtPlayer(n) {
@@ -5385,7 +5390,7 @@
     if (Math.hypot(here.x - m.drop.x, here.y - m.drop.y) < 46 && (!player.car || speedOf(player.car) < 90)) {
       if (stars) { if (!m.warned) { m.warned = true; say('The buyer won\'t open up', 'Not with the cops on you', 1.8, '#ff8a80'); } return; }
       const lvl = repLevel();
-      earn(m.pay, here.x, here.y - 40, 'Delivered');
+      earn(m.pay, here.x, here.y - 40, 'Delivered', 'shady');
       giveItem(m.item);
       s.rep = (s.rep || 0) + (m.hot ? 2 : 1);
       s.shady = (s.shady || 0) + 1;
@@ -5444,12 +5449,12 @@
         m.done++;
         const fragile = pc.hp / pc.T.hp < m.hp0 * 0.6 ? 0.5 : 1;
         const pay = Math.round(110 * fragile);
-        earn(pay, pc.x, pc.y - 40, fragile < 1 ? 'Dented parcel' : 'Delivered');
+        earn(pay, pc.x, pc.y - 40, fragile < 1 ? 'Dented parcel' : 'Delivered', 'courier');
         m.earned += pay;
         sfx.pickup();
         if (m.done >= m.drops.length) {
           const bonus = Math.round(m.timer * 8);
-          earn(bonus, pc.x, pc.y - 70, 'Time bonus');
+          earn(bonus, pc.x, pc.y - 70, 'Time bonus', 'courierBonus');
           s.couriers = (s.couriers || 0) + 1;
           say('All parcels delivered!', `${money(m.earned + bonus)} earned`, 2.6, '#9be37a');
           sfx.good(); mission = null; persist();
@@ -5467,7 +5472,7 @@
         t.vx = T.vx; t.vy = T.vy; t.z = 0;
         if (Math.hypot(T.x - m.yard.x, T.y - m.yard.y) < 80 && speedOf(T) < 80) {
           const pay = Math.round(200 + Math.hypot(t.haulFrom.x - m.yard.x, t.haulFrom.y - m.yard.y) / 8);
-          earn(pay, T.x, T.y - 40, 'Towed');
+          earn(pay, T.x, T.y - 40, 'Towed', 'tow');
           cars.splice(cars.indexOf(t), 1);
           m.done++;
           if (m.done >= 3) { s.tows = (s.tows || 0) + 1; say('Shift done!', 'Three cars hauled', 2.4, '#9be37a'); sfx.good(); mission = null; T.keep = false; persist(); }
@@ -5483,7 +5488,7 @@
         const pay = Math.round(CARS[m.model].price * 0.35 * (0.4 + 0.6 * t.hp / t.T.hp));
         exitCar(true);
         cars.splice(cars.indexOf(t), 1);
-        earn(pay, player.x, player.y - 40, 'Boosted');
+        earn(pay, player.x, player.y - 40, 'Boosted', 'boost');
         s.boosts = (s.boosts || 0) + 1;
         if (s.boosts >= 3) Arcade.flag('getaway-boost');
         say('Sold to the exporter', `${money(pay)} for the ${CARS[m.model].name}`, 2.6, '#9be37a');
@@ -5537,7 +5542,7 @@
     const n = Math.floor(s.till || 0);
     if (n < 1) return 0;
     s.till -= n;
-    earn(n, x, y - 40, 'Rent');
+    earn(n, x, y - 40, 'Rent', 'rent');
     return n;
   }
   function buyProp(id) {
@@ -5885,7 +5890,7 @@
       pvpPaidT = time + 8;
       s.bounties = (s.bounties || 0) + 1;
       Arcade.flag('getaway-bounty');
-      earn(n * (s.pvpCop ? 1.5 : 1), player.x, player.y - 40, `Bounty: ${f.name}`);
+      earn(n * (s.pvpCop ? 1.5 : 1), player.x, player.y - 40, `Bounty: ${f.name}`, 'bounty');
       say(`You busted ${f.name}!`, 'Bounty collected', 2.6, '#64b5f6');
       sfx.good();
       persist();
@@ -5899,7 +5904,7 @@
   }
   // Called when you lose the police: a player cop chasing you in the last 20 s pays an escape bonus.
   function pvpEscaped(n) {
-    if (s.pvp && n >= 2 && time - huntedT < 20) { earn(150 * n, player.x, player.y - 60, `Shook ${huntedBy}`); huntedT = -99; }
+    if (s.pvp && n >= 2 && time - huntedT < 20) { earn(150 * n, player.x, player.y - 60, `Shook ${huntedBy}`, 'shook'); huntedT = -99; }
   }
   // The wanted list: every PvP player with a bounty, nearest first.
   function drawBountyList() {
@@ -6065,7 +6070,7 @@
     } else if (name === 'race-quit' && mission && mission.kind === 'duel') {
       mission = null;
       Relay.result('w');
-      earn(250, player.x, player.y - 40, 'Walkover');
+      earn(250, player.x, player.y - 40, 'Walkover', 'walkover');
       say(`${live.them} gave up`, 'The race is yours', 2.6, '#9be37a');
     }
   }
@@ -6112,7 +6117,7 @@
       live.send('race-won', { t: Math.round(m.t * 10) / 10 });
       Relay.result('w');
       Arcade.flag('getaway-friend-race');
-      earn(500, here.x, here.y - 40, 'Race win');
+      earn(500, here.x, here.y - 40, 'Race win', 'raceWin');
       say(`You beat ${live.them}!`, `${m.t.toFixed(1)} s`, 3, '#9be37a');
       sfx.good();
       persist();
@@ -6425,7 +6430,7 @@
       const g = f.ghosts && f.ghosts.get(d.id | 0);
       s.copsDown = (s.copsDown || 0) + 1;
       pops.add('Cruiser disabled!', g ? g.x : player.x, (g ? g.y : player.y) - 30, { color: '#80deea', size: 16 });
-      if (backupT <= 0) { backupT = 1.5; earn(150, player.x, player.y - 50, `Backup for ${name}`); }
+      if (backupT <= 0) { backupT = 1.5; earn(150, player.x, player.y - 50, `Backup for ${name}`, 'backup'); }
     } else if (type === 'heli-hit') {
       if (!heli) return;
       heli.hp -= clamp(+d.d || 0, 0, 9999);
@@ -6437,7 +6442,7 @@
       }
     } else if (type === 'heli-down') {
       s.choppers = (s.choppers || 0) + 1;
-      if (backupT <= 0) { backupT = 1.5; earn(300, player.x, player.y - 50, `Grounded ${name}'s chopper`); }
+      if (backupT <= 0) { backupT = 1.5; earn(300, player.x, player.y - 50, `Grounded ${name}'s chopper`, 'chopper'); }
     } else if (type === 'crime') {
       const say_ = CRIME_NEWS[d.k];
       if (!say_ || d.w !== WORLD_ID) return;
@@ -6494,6 +6499,13 @@
   }
 
   loadSave();
+  window.GCLedger?.start(() => ({ world: WORLD_ID, story: s.story || 0, side: (s.wx[WORLD_ID] || {}).story || 0 }), {
+    wiped: reason => ui.show({
+      title: '🚫 Leaderboard score removed',
+      html: `<p>The game server checks every payout against what that heist, job or chapter can really pay. One of yours couldn't have happened:</p><p><b>${Online.escape ? Online.escape(reason) : String(reason).replace(/[<>&"]/g, '')}</b></p><p class="muted-note">Your Getaway City leaderboard score is back to $0. Your save is untouched, and new earnings count again from now.</p>`,
+      button: 'OK', onAction: () => ui.hide(),
+    }),
+  });
   setView(viewPref === '3d' || viewPref === 'auto', false);
   if (!arrive()) {
     spawnAtHideout();

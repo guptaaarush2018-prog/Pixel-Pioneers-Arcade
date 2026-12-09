@@ -2,7 +2,11 @@
   "scripts": {
     "test:sovereign": "node --test 'tools/sovereign/test/*.test.js'",
     "playtest:getaway": "node tools/getaway-playtest/run.js",
-    "check:getaway": "node tools/getaway-playtest/g1-check.js && node tools/getaway-playtest/act2-check.js && node tools/getaway-playtest/shared-check.js"
+    "check:getaway": "node tools/getaway-playtest/g1-check.js && node tools/getaway-playtest/act2-check.js && node tools/getaway-playtest/shared-check.js",
+    "anticheat:build": "node tools/anticheat/getaway-table.js && node tools/anticheat/rules.js",
+    "anticheat:check": "node tools/anticheat/getaway-table.js --check && node tools/anticheat/rules.js --check && node tools/anticheat/ledger-e2e.js",
+    "anticheat:honest": "node tools/anticheat/getaway-ledger-check.js --scripts",
+    "anticheat:rules-test": "node tools/anticheat/rules-test.js"
   },
   "dependencies": {
     "firebase": "^13.2.0"

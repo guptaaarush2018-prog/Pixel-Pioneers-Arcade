@@ -37,7 +37,7 @@ function fakeEl(tag) {
   return el;
 }
 
-function load({ save = null, seed = 1, live = null, gl = false } = {}) {
+function load({ save = null, seed = 1, live = null, gl = false, ledger = null } = {}) {
   let raf = null;
   const els = {};
   let simNow = Date.UTC(2026, 10, 29, 12);
@@ -103,6 +103,10 @@ function load({ save = null, seed = 1, live = null, gl = false } = {}) {
   ctx.PublicLobby = { join: async () => { throw new Error('offline'); } };
   ctx.Relay = { CONNECTING: '', ticker() {}, result() {} };
   ctx.Online = { escape: s => String(s) };
+  // ledger: stands in for ledger.js (the game server's payout checks), to watch every payout.
+  // global.__ledgerHook(clock) does the same for every load (tools/anticheat/getaway-ledger-check.js).
+  if (!ledger && global.__ledgerHook) ledger = global.__ledgerHook(() => simNow);
+  if (ledger) ctx.GCLedger = ledger;
   // Run gfx.js and game.js as one plain function, with the page's globals passed in as arguments.
   // (A vm sandbox would do, but every global lookup in one is slow: the sim ran 4x slower.)
   const names = Object.keys(ctx);
@@ -122,6 +126,7 @@ function load({ save = null, seed = 1, live = null, gl = false } = {}) {
   overlayHidden = true;
   return {
     gc,
+    ctx,
     flags,
     panels,
     store,

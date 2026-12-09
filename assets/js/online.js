@@ -408,8 +408,11 @@ const Online = (() => {
   // Makes sure the board has this account's best score for `game`. Resolves true once it does.
   // One request at a time per game, so a game-over report and a timed post can't race.
   const syncing = {};
+  // Boards the game server writes after checking every payout (arcade-ledger.js on the relay).
+  // The browser never posts these; the database rules refuse it anyway.
+  const SERVER_SCORED = new Set(['getaway-city']);
   function syncBest(game, options = {}) {
-    if (!enabled) return Promise.resolve(false);
+    if (!enabled || SERVER_SCORED.has(game)) return Promise.resolve(false);
     const run = () => syncNow(game, options).catch(() => false);
     return (syncing[game] = (syncing[game] || Promise.resolve()).then(run, run));
   }
