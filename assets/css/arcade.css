@@ -1279,5 +1279,5 @@ body.godmode { filter: hue-rotate(180deg); }
 body.matrix { background: #000 !important; color: #0f0 !important; }
 body.rainbow { animation: rainbowbg 4s linear infinite; }
 @keyframes rainbowbg { 0%{filter:hue-rotate(0deg)} 100%{filter:hue-rotate(360deg)} }
-body.party { animation: partyshake .4s infinite; }
-@keyframes partyshake { 0%,100%{transform:translate(0,0)} 25%{transform:translate(1px,-1px)} 50%{transform:translate(-1px,1px)} 75%{transform:translate(1px,1px)} }
+body.party > :not(.cheat-flash):not(.toasts):not(.chat-root):not(script) { animation: partyshake .4s infinite; }
+@keyframes partyshake { 0%,100%{translate:0 0} 25%{translate:1px -1px} 50%{translate:-1px 1px} 75%{translate:1px 1px} }

@@ -11,7 +11,6 @@
       flash('KONAMI! +500 tickets');
     },
     'iddqd': () => { document.body.classList.toggle('godmode'); flash('IDDQD'); },
-    'idkfa': () => { document.body.classList.toggle('allkeys'); flash('IDKFA'); },
     'matrix': () => { document.body.classList.toggle('matrix'); flash('MATRIX'); },
     'rainbow': () => { document.body.classList.toggle('rainbow'); flash('RAINBOW'); },
     'party': () => { document.body.classList.toggle('party'); flash('PARTY'); },
@@ -21,6 +20,9 @@
   let word = '';
   function flash(msg){ const el = document.createElement('div'); el.className='cheat-flash'; el.textContent=msg; document.body.appendChild(el); setTimeout(()=>el.remove(),1800); }
   document.addEventListener('keydown', e => {
+    // Typing in chat or any other box isn't a code.
+    const el = e.target;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) { buf = []; word = ''; return; }
     // Konami
     buf.push(e.key); if (buf.length > SEQ.length) buf.shift();
     if (buf.join(',') === SEQ.join(',')) { CODES.konami(); buf=[]; }

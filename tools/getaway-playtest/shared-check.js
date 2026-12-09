@@ -103,7 +103,10 @@ ok(ghosts().some(g => g.broken), 'wrecked cruisers stay as wrecks for B');
   const g = ghosts().filter(g => !g.broken).sort((x, y) => Math.hypot(x.x - P.x, x.y - P.y) - Math.hypot(y.x - P.x, y.y - P.y))[0];
   const real = g && a.cars.find(c => c.nid === g.gid);
   const hp0 = real ? real.hp : 0;
-  const car = b.makeCar('beast', g.x - 70, g.y, 0, 'parked');
+  // Meet it head-on, in front of where it's driving: from behind, a cruiser that happens to be
+  // faster than B (it depends on where it spawned) only gets clipped.
+  const ga = real && Math.hypot(real.vx, real.vy) > 20 ? Math.atan2(real.vy, real.vx) : g.a;
+  const car = b.makeCar('beast', g.x + Math.cos(ga) * 90, g.y + Math.sin(ga) * 90, 0, 'parked');
   Q.x = car.x; Q.y = car.y; b.enterNearest();
   const pc = b.player.car;
   pc.a = Math.atan2(g.y - pc.y, g.x - pc.x); pc.vx = Math.cos(pc.a) * 420; pc.vy = Math.sin(pc.a) * 420;
