@@ -663,7 +663,7 @@
       inv: {}, stats: { speed: 0, strength: 0, stamina: 0, toughness: 0 }, statPts: 0, rep: 0, shady: 0, shadyHot: 0,
       // Act 2: which world you're in, where you arrived, each other world's own collections (wx),
       // properties you own and the income waiting in their till, and online PvP.
-      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0, visited: [], mods: {}, casinoWon: 0, storyV: STORY_V };
+      world: 'city', arrive: null, wx: {}, props: {}, till: 0, pvp: false, pvpCop: false, bounties: 0, visited: [], mods: {}, casinoWon: 0, storyV: STORY_V, tales: {}, files: [], mini: {} };
   }
   // Packages and stunt jumps belong to a world. Away from the city, s.pkgs and s.stunts point at
   // that world's own lists (in s.wx) and the city's are kept aside, then put back for saving.
@@ -688,6 +688,9 @@
     if (!Array.isArray(s.visited)) s.visited = [];
     if (!s.visited.includes(WORLD_ID)) s.visited.push(WORLD_ID);
     if (!s.mods || typeof s.mods !== 'object') s.mods = {};
+    if (!s.tales || typeof s.tales !== 'object') s.tales = {};
+    if (!Array.isArray(s.files)) s.files = [];
+    if (!s.mini || typeof s.mini !== 'object') s.mini = {};
     if (WORLD_ID !== 'city') {
       const w = s.wx[WORLD_ID] = s.wx[WORLD_ID] || { pkgs: [], stunts: [] };
       cityKeep = { pkgs: s.pkgs, stunts: s.stunts };
@@ -1253,7 +1256,8 @@
     const m = mission;
     if (!m) return;
     if (m.kind === 'duel') return updateDuel(dt);
-    if (m.kind === 'story') return updateStory();
+    if (m.kind === 'story') return updateStory(dt);
+    if (m.kind === 'mini') return updateMini(dt);
     const pc = player.car, here = pc || player, slow = !pc || speedOf(pc) < 70;
     if (m.kind === 'shady') return updateShady(dt);
     if (m.needsCar && !pc) return failMission('You need a car');
@@ -1399,6 +1403,7 @@
     if (m.kind === 'race') return { ...RACE[m.cp % RACE.length], color: '#ffffff' };
     if (m.kind === 'duel') return { ...m.dest, color: '#69f0ae' };
     if (m.kind === 'story') return storyTarget();
+    if (m.kind === 'mini') return miniTarget(m);
     if (m.kind === 'shady') return { x: m.drop.x, y: m.drop.y, color: '#b388ff' };
     return jobTarget();
   }
@@ -1427,6 +1432,7 @@
     if (m.kind === 'pizza') return `Deliver pizza ${m.done + 1}/${m.drops.length} · ${Math.ceil(m.timer)} s`;
     if (m.kind === 'race') return m.countdown > 0 ? `Get ready… ${Math.ceil(m.countdown)}` : `Checkpoint ${m.cp}/${RACE.length} · ${m.t.toFixed(1)} s`;
     if (m.kind === 'story') return storyText();
+    if (m.kind === 'mini') return miniText(m);
     if (m.kind === 'shady') return `${m.hot ? '🔥 Hot crate' : '📦 Crate'}${m.heavy ? ' (heavy)' : ''} to the buyer · ${Math.ceil(m.left)} s${stars ? ' · lose the cops first' : ''}`;
     if (m.kind === 'courier' || m.kind === 'tow' || m.kind === 'boost') return jobText();
     if (m.kind === 'duel') {
@@ -1453,13 +1459,14 @@
     ui.show({
       title: `🏠 ${hideout.name}`,
       html: `<p class="gc-cash">${money(s.cash)}</p>
-        <div class="gc-tabs"><button class="btn ${tab === 'garage' ? '' : 'secondary'}" type="button" data-tab="garage">Garage</button><button class="btn ${tab === 'perks' ? '' : 'secondary'}" type="button" data-tab="perks">Perks</button></div>
+        <div class="gc-tabs"><button class="btn ${tab === 'garage' ? '' : 'secondary'}" type="button" data-tab="garage">Garage</button><button class="btn ${tab === 'perks' ? '' : 'secondary'}" type="button" data-tab="perks">Perks</button><button class="btn secondary" type="button" data-board>Board</button></div>
         <div class="gc-list">${tab === 'garage' ? garage : perks}</div>
         <p style="font-size:12px;color:var(--muted)">Buy more cars at the 🚗 Car Dealer.</p>`,
       button: 'Back to the streets',
       onAction: () => ui.hide(),
       onRender: panel => {
         panel.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => hideoutPanel(b.dataset.tab)));
+        panel.querySelectorAll('[data-board]').forEach(b => b.addEventListener('click', () => boardPanel()));
         panel.querySelectorAll('[data-take]').forEach(b => b.addEventListener('click', () => { takeCar(b.dataset.take); ui.hide(); }));
         panel.querySelectorAll('[data-perk]').forEach(b => b.addEventListener('click', () => { if (buyPerk(b.dataset.perk)) hideoutPanel('perks'); }));
       },
@@ -1569,6 +1576,7 @@
     if (e.code === 'KeyG') grabOrThrow();
     if (e.code === 'KeyI') { invPanel(); return; }
     if (e.code === 'KeyJ') { bookPanel(); return; }
+    if (e.code === 'KeyB') { boardPanel(); return; }
     if (/^Digit[1-6]$/.test(e.code)) useItem(ITEM_IDS[+e.code.slice(5) - 1]);
     if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter') {
       if (player.car) exitCar(false); else enterNearest();
@@ -2139,7 +2147,7 @@
       // Inside: the city waits. Only you, the room and the people online move.
       updateArea(dt);
       updateOnline(dt);
-      if (mission && mission.kind === 'story') updateStory();
+      if (mission && mission.kind === 'story') updateStory(dt);
       pops.update(dt);
       if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
       return;
@@ -2833,6 +2841,7 @@
       Gfx.text(ctx, `${(s.bag || []).length ? `🎒 ${money(bagValue())}` : ''}${(s.bag || []).length && s.gun ? ' · ' : ''}${s.gun ? `🔫 ${GUNS[s.gun].name} ${s.guns[s.gun]}` : ''}`, 22, 71, { size: 12, align: 'left', stroke: null, color: '#ffe0b2' });
     }
     drawG1Hud();
+    drawBossBar();
     if (mission && mission.kind === 'heist' && mission.stage === 'crack' && mission.crack > 0) Gfx.bar(ctx, W / 2 - 90, 50, 180, 8, mission.crack / mission.h.crack, '#ffd54f');
     if (view3d) { if (!mapOpen) drawRadar(); drawArrows3d(); }
     else { if (!mapOpen) drawMap(false); drawArrow(); friendArrow2d(); }
@@ -4216,6 +4225,10 @@
     magnum: { name: 'Magnum', price: 4500, ammo: 18, ammoPrice: 150, dmg: 70, rate: 0.5, range: 500, spread: 0.015, pellets: 1, tone: 450, extra: true },
     minigun: { name: 'Minigun', price: 28000, ammo: 300, ammoPrice: 600, dmg: 12, rate: 0.04, range: 430, spread: 0.1, pellets: 1, tone: 1500, extra: true },
     rocket: { name: 'Boom Tube', price: 55000, ammo: 4, ammoPrice: 2000, dmg: 160, blast: 150, rate: 1.2, range: 620, spread: 0.01, pellets: 1, tone: 90, extra: true },
+    zap: { name: 'Zap Pistol', price: 7000, ammo: 24, ammoPrice: 120, dmg: 6, rate: 0.35, range: 330, spread: 0.02, pellets: 1, tone: 1800, stun: 2.2, extra: true },
+    flamer: { name: 'Flamethrower', price: 18000, ammo: 200, ammoPrice: 300, dmg: 5, rate: 0.05, range: 150, spread: 0.3, pellets: 3, tone: 220, burn: 3, extra: true },
+    lobber: { name: 'Frag Lobber', price: 24000, ammo: 6, ammoPrice: 700, dmg: 90, blast: 110, rate: 0.9, range: 420, spread: 0.02, pellets: 1, tone: 130, extra: true },
+    rail: { name: 'Rail Gun', price: 42000, ammo: 8, ammoPrice: 900, dmg: 140, rate: 1.1, range: 900, spread: 0.002, pellets: 1, tone: 2400, pierce: true, extra: true },
   };
   // Workshop levels: each adds 25% damage (or EMP radius) and 10% fire rate.
   const MOD_COSTS = [3000, 9000, 20000];
@@ -4239,6 +4252,10 @@
     magnum: 'Slow, heavy and accurate.',
     minigun: 'A wall of fire. Eats ammo.',
     rocket: 'The blast takes out every vehicle near where it lands.',
+    zap: 'Stuns gang members for a couple of seconds and staggers a boss, so your fists land.',
+    flamer: 'Short and nasty: sets gang members alight and chews through cars up close.',
+    lobber: 'A frag with a wide blast: great against a crowd of gang members.',
+    rail: 'Goes straight through everything in a line: the answer to a gang in a row.',
   };
   let gunT = 0, clickFire = false, empRing = null, driveByTip = false;
   const tracers = [];
@@ -4316,11 +4333,12 @@
           x = from.x + ca * d; y = from.y + sa * d;
           if (inBuilding(x, y)) break;
           hit = cars.find(c => c !== pc && !c.broken && Math.hypot(c.x - x, c.y - y) < c.T.len * 0.42);
-          if (hit || (mob = mobAt(x, y))) break;
+          if (hit || (!G.pierce && (mob = mobAt(x, y)))) break;
         }
-        if (mob) hurtMob(mob, G.dmg);
-        if (G.blast) for (const o of mobs) if (o !== mob && Math.hypot(o.x - x, o.y - y) < G.blast) hurtMob(o, G.dmg * 0.7);
-        tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: 0.07, h2: mouse ? (hit ? groundAt(x, y) + (hit.z || 0) + 8 : mob ? groundAt(x, y) + 8 : aimHeight(from, x, y)) : undefined });
+        if (mob) { hurtMob(mob, G.dmg, 'gun'); if (G.stun) stunMob(mob, G.stun); if (G.burn && !mob.ko) mob.burn = G.burn; }
+        if (G.pierce) for (const o of mobs) if (!o.ko && segDist(o.x, o.y, from.x, from.y, x, y) < (o.boss ? 16 : 11)) hurtMob(o, G.dmg, 'gun');
+        if (G.blast) for (const o of mobs) if (o !== mob && Math.hypot(o.x - x, o.y - y) < G.blast) hurtMob(o, G.dmg * 0.7, 'gun');
+        tracers.push({ x1: from.x + ca * start, y1: from.y + sa * start, x2: x, y2: y, t: G.pierce ? 0.2 : 0.07, h2: mouse ? (hit ? groundAt(x, y) + (hit.z || 0) + 8 : mob ? groundAt(x, y) + 8 : aimHeight(from, x, y)) : undefined, c: G.burn ? 'rgba(255,130,40,0.9)' : G.stun ? 'rgba(128,216,255,0.95)' : G.pierce ? 'rgba(255,255,255,0.95)' : null });
         queueFx(0, from.x + ca * start, from.y + sa * start, x, y);
         if (G.blast) {
           // Bystanders have already dived clear.
@@ -4348,7 +4366,7 @@
       }
     }
     Arcade.tone({ freq: G.tone, to: G.tone / 4, dur: 0.07, type: 'square', vol: 0.04 });
-    shake.add(s.gun === 'shotgun' || s.gun === 'rifle' ? 0.18 : 0.06);
+    shake.add(s.gun === 'shotgun' || s.gun === 'rifle' || s.gun === 'rail' || s.gun === 'lobber' ? 0.18 : 0.06);
     // People scatter.
     for (const p of peds) if (Math.hypot(p.x - player.x, p.y - player.y) < 340) { p.flee = 4; if (Math.random() < 0.05) pops.add(Arcade.pick(['Run!', 'Aaah!', 'Get down!']), p.x, p.y - 20, { color: '#fff', size: 14, life: 0.8 }); }
     if (hitCop && stars < 2) addStars(2, 'Shot at the police!');
@@ -4380,8 +4398,9 @@
     else if (!stars && copSees(800)) bumpStars('Shots fired!');
   }
   function drawTracers2d() {
-    ctx.strokeStyle = 'rgba(255,236,160,0.9)'; ctx.lineWidth = 2;
-    for (const t of tracers) { ctx.beginPath(); ctx.moveTo(t.x1, t.y1); ctx.lineTo(t.x2, t.y2); ctx.stroke(); }
+    ctx.lineWidth = 2;
+    for (const t of tracers) { ctx.strokeStyle = t.c || 'rgba(255,236,160,0.9)'; ctx.beginPath(); ctx.moveTo(t.x1, t.y1); ctx.lineTo(t.x2, t.y2); ctx.stroke(); }
+    drawBossFx2d();
     if (empRing) {
       ctx.strokeStyle = `rgba(128,216,255,${1 - empRing.t / 0.6})`; ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(empRing.x, empRing.y, empRing.r * Math.min(1, empRing.t / 0.25), 0, TAU); ctx.stroke();
@@ -4459,10 +4478,12 @@
   }
   function drawTracers3d() {
     drawGangBars3d();
-    ctx.strokeStyle = 'rgba(255,236,160,0.9)'; ctx.lineWidth = 2;
+    drawBossFx3d();
+    ctx.lineWidth = 2;
     for (const t of tracers) {
       const a = project(t.x1, groundAt(t.x1, t.y1) + 12, t.y1), b = project(t.x2, t.up ? 240 : t.h2 ?? groundAt(t.x2, t.y2) + 10, t.y2);
       if (!a || !b) continue;
+      ctx.strokeStyle = t.c || 'rgba(255,236,160,0.9)';
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     if (empRing) {
@@ -4673,7 +4694,7 @@
       return part(`${PLACES[id].name} (${Math.min(done, chs.length)}/${chs.length})`,
         chs.slice(0, done + 1).map((c, i) => entry(i + 1, { ...c, world: id }, i < done)).join('') + (over ? `<p style="text-align:left">${GC_EXPANSION.THREAD[id].outro}</p>` : ''));
     }).join('');
-    return `${main}${meridianDone() ? `<p style="text-align:left"><b>The end.</b> ${GC_EXPANSION.FINALE}</p>` : ''}<p style="margin:14px 0 4px"><b>Side quests</b></p>${sides || '<p class="muted-note">Finish part of a side quest in a tour city and it is written down here.</p>'}`;
+    return `${main}${filesHtml()}${meridianDone() ? `<p style="text-align:left"><b>The end.</b> ${GC_EXPANSION.FINALE}</p>` : ''}<p style="margin:14px 0 4px"><b>Side quests</b></p>${sides || '<p class="muted-note">Finish part of a side quest in a tour city and it is written down here.</p>'}`;
   }
   function bookPanel() {
     ui.show({ title: '📕 Story book', html: `<div style="max-height:50vh;overflow-y:auto">${bookHtml()}</div>`, button: 'Close', onAction: () => ui.hide() });
@@ -4681,8 +4702,13 @@
 
   // Put each boss into the story: before the last step of the chapter that earns the showdown.
   function addBoss(ch, extra = {}) {
-    const name = extra.voss ? VOSS[0] : GANG[3];
-    ch.steps.splice(ch.steps.length - 1, 0, { t: 'boss', label: `Beat ${name}`, ...extra });
+    const name = extra.voss ? VOSS[0] : extra.foe ? extra.foe[0] : GANG[3];
+    // A chapter that ends steal-then-deliver gets its showdown before the theft, so the delivery
+    // still follows straight on from the car it's about. One that ends on a "go back" step gets
+    // it just before that; anything else, at the end.
+    const last = ch.steps[ch.steps.length - 1], at = last.t === 'deliver' ? ch.steps.map(x => x.t).lastIndexOf('steal') : last.t === 'goto' ? ch.steps.length - 1 : -1;
+    if (at >= 0) ch.steps.splice(at, 0, { t: 'boss', label: `Beat ${name}`, ...extra });
+    else ch.steps.push({ t: 'boss', label: `Beat ${name}`, ...extra });
     ch.lines = [...ch.lines, extra.voss ? '"Voss won\'t come quietly, and has hired muscle."' : `"One more thing: ${name} and the ${GANG[0]} will be waiting."`];
   }
   const heistMark = i => markers.find(m => m.kind === 'heist' && m.heist === i);
@@ -4704,7 +4730,7 @@
     const blocked = !armed ? 'You\'ll need a gun for this one: try 🔫 Bullseye Guns.' : ch.needs ? ch.needs() : '';
     ui.show({
       title: local ? `🗒️ Side quest ${at + 1}/${LOCAL_STORY.length}: ${ch.title}` : `📖 Chapter ${at + 1}: ${ch.title}`,
-      html: `<p style="text-align:left"><b>${ch.who}</b></p>${[...intro, ...ch.lines].map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${mission ? '<p style="color:#ff8a80">Finish your current job first.</p>' : ''}`,
+      html: `<p style="text-align:left"><b>${ch.who}</b></p>${[...intro, ...ch.lines].map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${mission ? '<p style="color:#ff8a80">Finish your current job first.</p>' : ''}<p class="muted-note">Press <b>B</b> for this place's side stories and mini modes.</p>`,
       button: blocked || mission ? 'OK' : 'Let\'s go',
       onAction: () => {
         ui.hide();
@@ -4727,10 +4753,12 @@
       st.carRef = makeCar(st.car, p.x, p.y, Math.random() * TAU, 'parked');
       st.carRef.keep = true;
     } else if (st.t === 'deliver') {
-      st.carRef = m.steps[m.i - 1].carRef;
+      for (let k = m.i - 1; k >= 0 && !st.carRef; k--) st.carRef = m.steps[k].carRef;
     } else if (st.t === 'burgle') {
       st.door = st.kane ? kaneDoor : doors.filter(d => d.kind === 'house' && !d.kane).sort((a, b) => Math.abs(dist(a, placeOf('story')) - 1600) - Math.abs(dist(b, placeOf('story')) - 1600))[0];
       s.items = (s.items || []).filter(x => x !== st.item);
+    } else if (st.t === 'survive') {
+      st.left = st.secs; st.spawnT = 0.5;
     } else if (st.t === 'stars') {
       addStars(st.n, st.why);
       for (let k = 0; k < st.n; k++) spawnCop();
@@ -4746,6 +4774,7 @@
     for (const st of m.steps) if (st.carRef) { const k = cars.indexOf(st.carRef); if (k >= 0 && st.carRef !== player.car) cars.splice(k, 1); else st.carRef.keep = false; }
     const ch = m.ch;
     mission = null;
+    if (m.tale) return taleChapterDone(m, ch);
     if (m.local) {
       const w = s.wx[WORLD_ID];
       w.story = (w.story || 0) + 1;
@@ -4774,7 +4803,7 @@
     persist();
     if (ch.launch) travel('moon', 'rocket');
   }
-  function updateStory() {
+  function updateStory(dt = 0) {
     const m = mission, st = m.steps[m.i], here = player.car || player, slow = !player.car || speedOf(player.car) < 80;
     const at = kind => { const p = placeOf(kind); return Math.hypot(here.x - p.x, here.y - p.y) < 60 && slow; };
     if (st.carRef && st.carRef.broken) return failMission('The car got wrecked');
@@ -4802,6 +4831,7 @@
       } else if (Math.hypot(here.x - mark.x, here.y - mark.y) < 46 && (s.heistNext[st.i] || 0) > Date.now() && !m.warned) { say('Still on high alert', 'Come back in a few minutes', 2, '#ff8a80'); m.warned = true; }
     }
     else if (st.t === 'boss') { if (st.mob && st.mob.ko) nextStep(); }
+    else if (st.t === 'survive') updateSurvive(dt, st);
     else if (st.t === 'prop' && Object.keys(s.props || {}).length >= st.n) nextStep();
     else if (st.t === 'rocks' && s.pkgs.length - m.base.pkgs >= st.n) nextStep();
     else if (st.t === 'stunt' && s.stunts.length - m.base.stunts >= st.n) nextStep();
@@ -4814,7 +4844,7 @@
     if (st.t === 'boss') return st.mob && { x: st.mob.x, y: st.mob.y, color: '#ff5252' };
     if (st.t === 'heist') { const p = heistMark(st.i); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if ((st.t === 'deliver' && player.car === st.carRef) || st.t === 'goto') { const p = placeOf(st.to); return { x: p.x, y: p.y, color: '#ffd54f' }; }
-    if (st.t === 'deliver') return { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
+    if (st.t === 'deliver') return st.carRef && { x: st.carRef.x, y: st.carRef.y, color: '#ffd54f' };
     if (st.t === 'burgle') return { x: st.door.x, y: st.door.y, color: '#ffd54f' };
     if (st.t === 'buy') { const p = placeOf('guns'); return { x: p.x, y: p.y, color: '#ffd54f' }; }
     if (st.t === 'prop') { const p = placeOf('realty'); return p && { x: p.x, y: p.y, color: '#ffd54f' }; }
@@ -4827,7 +4857,8 @@
     const m = mission, st = m.steps[m.i];
     if (st.t === 'deliver' && player.car !== st.carRef) return `${m.ch.title}: get back in the car`;
     if (st.t === 'shoot') return `${m.ch.title}: disable cruisers ${(s.copsDown || 0) - m.base.copsDown}/${st.n}`;
-    if (st.t === 'rocks') return `${m.ch.title}: moon rocks ${s.pkgs.length - m.base.pkgs}/${st.n}`;
+    if (st.t === 'rocks') return `${m.ch.title}: ${WD.pkgName}s ${s.pkgs.length - m.base.pkgs}/${st.n}`;
+    if (st.t === 'survive') return `${m.ch.title}: hold out ${Math.ceil(Math.max(0, st.left))} s`;
     return `${m.ch.title}: ${st.label}${stars && (st.t === 'goto' || st.t === 'deliver') ? ' (lose the cops first)' : ''}`;
   }
 
@@ -4857,9 +4888,13 @@
     farside: ['Void Rats', '#ab47bc', ['runner', 'shooter', 'brawler'], 'Warden Pike', 'shots', 750],
     shackle: ['Frost Jackals', '#80deea', ['runner', 'bruiser', 'shooter'], 'The Signalman', 'summon', 700],
   };
-  const VOSS = ['Director Voss', 'summon', 1200];
+  // [name, move, health, second move (joins in at half health), twist]
+  const VOSS = ['Director Voss', 'summon', 1400, 'spin', 'shield'];
+  // Each place's boss: the second move it learns at half health, and how it has to be beaten.
+  const BOSS_KIT = { city: ['leap', 'armor'], port: ['spin', 'swarm'], moon: ['leap', 'shield'], mirage: ['shots', 'shield'], frost: ['mines', 'armor'], neon: ['spin', 'enrage'], bayou: ['mines', 'swarm'], alpine: ['shots', 'shield'], cinder: ['spin', 'enrage'], jade: ['spin', 'swarm'], iron: ['slam', 'armor'], farside: ['leap', 'enrage'], shackle: ['mines', 'shield'] };
+  const TWIST_TAG = { shield: '🛡️ the guards shield it: drop them first', armor: '🪖 armored: bullets bounce, fists and fenders hurt', enrage: '🔥 enrages at half health', swarm: '🐀 keeps calling the gang' };
   const GANG = GANGS[WORLD_ID] || GANGS.city;
-  const MOVE_TEXT = { charge: 'Charges in a straight line: step aside', shots: 'Fires in bursts: use the buildings', slam: 'Stamps the ground: back off when they flash', summon: 'Calls in more of the gang' };
+  const MOVE_TEXT = { charge: 'Charges in a straight line: step aside', shots: 'Fires a fan of bolts: weave between them', slam: 'Stamps the ground: leave the red circle', summon: 'Calls in more of the gang', spin: 'Fires a ring of bolts: find the gap', leap: 'Leaps onto your spot: keep moving', mines: 'Drops mines around you: get clear before they blow' };
   const mobs = [];
   let turf = null, turfT = 5, grit = 100, hurtT = 99, punchT = 0;
   function spawnMob(x, y, kind, extra = {}) {
@@ -4869,22 +4904,60 @@
     return o;
   }
   const around = (p, k) => ({ x: p.x + Math.cos(k * 2.4) * (36 + k * 9), y: p.y + Math.sin(k * 2.4) * (36 + k * 9) });
-  function spawnBoss(st) {
-    const [name, move, hp] = st.voss ? VOSS : [GANG[3], GANG[4], GANG[5]];
-    const p = randomSidewalk(600, 1400);
-    const boss = spawnMob(p.x, p.y, 'bruiser', { boss: name, move, hp, max: hp, speed: 90, hit: 18, reach: 28, moveT: 4, dash: 0 });
-    GANG[2].forEach((kind, i) => { const q = around(p, i + 1); spawnMob(q.x, q.y, kind, { guard: boss }); });
-    st.mob = boss;
-    say(`BOSS: ${name}`, MOVE_TEXT[move], 3.4, '#ff5252');
+  const telegraphs = [], bolts = [];
+  const segDist = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, t = clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1);
+    return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+  };
+  // A boss is [name, move, health, move 2, twist]. Its guards stand with it.
+  function makeBoss(foe, p, extra = {}) {
+    const [name, move, hp, move2, twist] = foe;
+    const boss = spawnMob(p.x, p.y, 'bruiser', { boss: name, move, move2, twist, hp, max: hp, speed: 90, hit: 18, reach: 28, moveT: 3, tired: 0, atk: null, phase2: false, alt: 0, ...extra });
+    GANG[2].forEach((kind, i) => { const q = around(p, i + 1); spawnMob(q.x, q.y, kind, { guard: boss, ...(extra.pit ? { pit: true, awake: true, pay: 0 } : {}) }); });
+    return boss;
   }
-  function hurtMob(o, n) {
+  function spawnBoss(st) {
+    const foe = st.foe || (st.voss ? VOSS : [GANG[3], GANG[4], GANG[5], ...(BOSS_KIT[WORLD_ID] || BOSS_KIT.city)]);
+    st.mob = makeBoss(foe, randomSidewalk(500, 1200), st.foe ? { pay: 2500 } : {});
+    say(`BOSS: ${foe[0]}`, `${MOVE_TEXT[foe[1]]}${foe[4] ? ' · ' + TWIST_TAG[foe[4]] : ''}`, 4, '#ff5252');
+  }
+  // Stunned gang members stand and sway; a boss only loses its footing for a moment.
+  function stunMob(o, t) {
     if (o.ko) return;
+    if (o.boss) { o.atk = null; o.tired = Math.max(o.tired || 0, 0.9); o.openPop = false; } else o.stun = Math.max(o.stun || 0, t);
+  }
+  function hurtMob(o, n, src = 'melee') {
+    if (o.ko) return;
+    if (o.boss) {
+      if (o.twist === 'shield' && mobs.some(g => g.guard === o && !g.ko)) {
+        n *= 0.2;
+        if (!(o.shieldPop > time)) { o.shieldPop = time + 1.6; pops.add('Shielded: drop the guards', o.x, o.y - 42, { color: '#80deea', size: 13, life: 1 }); }
+      }
+      if (o.twist === 'armor' && src === 'gun') {
+        n *= 0.3;
+        if (!(o.shieldPop > time)) { o.shieldPop = time + 1.6; pops.add('Armored: use fists or a fender', o.x, o.y - 42, { color: '#ffcc80', size: 13, life: 1 }); }
+      }
+      if (o.tired > 0) {
+        n *= 1.75;
+        if (!o.openPop) { o.openPop = true; pops.add('OPEN!', o.x, o.y - 42, { color: '#ffd54f', size: 16, life: 0.8 }); }
+      }
+    }
     o.hp -= n; o.awake = true; o.flash = 0.12;
+    if (o.boss && !o.phase2 && o.hp > 0 && o.hp <= o.max / 2) enrageBoss(o);
     if (o.hp > 0) return;
     o.ko = 0.01;
-    const pay = o.boss ? 5000 : 60;
-    earn(pay, o.x, o.y - 24, o.boss ? `${o.boss} is down!` : 'Knocked out', o.boss ? 'boss' : 'mob');
-    if (o.boss) { s.bosses = (s.bosses || 0) + 1; sfx.good(); shake.add(0.4); }
+    if (o.range && mission && mission.kind === 'mini') mission.hits++;
+    const pay = o.pay !== undefined ? o.pay : o.boss ? 5000 : 60;
+    if (pay) earn(pay, o.x, o.y - 24, o.boss ? `${o.boss} is down!` : 'Knocked out', o.boss ? 'boss' : 'mob');
+    if (o.boss) { s.bosses = (s.bosses || 0) + 1; sfx.good(); shake.add(0.4); if (!pay) pops.add(`${o.boss} is down!`, o.x, o.y - 30, { color: '#ffd54f', size: 18 }); }
+  }
+  // Halfway: a second move, a faster temper, and a fresh pair of guards.
+  function enrageBoss(o) {
+    o.phase2 = true; o.atk = null; o.tired = 0.9; o.openPop = false;
+    if (o.twist === 'enrage') o.speed *= 1.35;
+    say(`${o.boss} is furious!`, o.move2 ? `New move: ${MOVE_TEXT[o.move2]}` : '', 2.8, '#ff8a65');
+    shake.add(0.3); sfx.bad();
+    for (let k = 0; k < 2; k++) { const q = around(o, k + 2); spawnMob(q.x, q.y, GANG[2][k], { guard: o, awake: true, ...(o.pit ? { pit: true, pay: 0 } : {}) }); }
   }
   function hurtPlayer(n) {
     if (player.car) return damage(player.car, n * 1.5);
@@ -4896,56 +4969,183 @@
   function jumped() {
     const lost = Math.min(2000, Math.round(s.cash * 0.05));
     s.cash -= lost;
+    if (mission && mission.kind === 'mini') endMini(mission, false, 'Knocked out of the ' + mission.label);
     if (mission && mission.kind === 'story') { for (const st of mission.steps) if (st.carRef) st.carRef.keep = false; mission = null; }
-    mobs.length = 0; turf = null; turfT = 30; grit = 100;
+    mobs.length = 0; bolts.length = 0; telegraphs.length = 0; turf = null; turfT = 30; grit = 100;
     const home = markerOf('hideout');
     player.x = home.x; player.y = home.y + 50;
     sfx.bad();
     persist();
     ui.show({ title: '💫 Jumped!', html: `<p>The ${GANG[0]} got the better of you. You came round at home, ${money(lost)} lighter.</p><p class="muted-note">Keep moving, thin out the gang first, and bring a gun.</p>`, button: 'Back to the streets', onAction: () => ui.hide() });
   }
+  const hurtAt = (x, y, r, n) => { const h = player.car || player; if (Math.hypot(h.x - x, h.y - y) < r) hurtPlayer(n); };
+  const bossRest = (o, t) => { o.tired = t; o.openPop = false; o.atk = null; };
+  const guardsOf = o => mobs.filter(g => g.guard === o && !g.ko).length;
+  function bolt(o, a, speed, dmg) { bolts.push({ x: o.x + Math.cos(a) * 14, y: o.y + Math.sin(a) * 14, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, t: 2.6, dmg }); }
+  function pickAttack(o) {
+    const pool = o.phase2 && o.move2 ? [o.move, o.move2, o.move2] : [o.move];
+    if (o.twist === 'swarm') pool.push('summon');
+    let k = pool[o.alt++ % pool.length];
+    if (k === 'summon' && guardsOf(o) >= (o.twist === 'swarm' ? 6 : 4)) k = pool.find(m => m !== 'summon') || 'slam';
+    return k;
+  }
+  // The boss's brain. Every attack winds up first (a flash, a red circle or line), then lands, then
+  // leaves the boss tired for a moment: that is when it takes extra damage. Returns its walking speed.
+  function bossAI(o, dt, here, d) {
+    if (o.tired > 0) { o.tired -= dt; return 0; }
+    const A = o.atk;
+    if (!A) {
+      if ((o.moveT -= dt) > 0 || d > 560) return o.speed;
+      const k = pickAttack(o);
+      o.moveT = (o.twist === 'enrage' && o.phase2 ? 1.4 : o.twist === 'swarm' ? 1.8 : 2.6) + Math.random() * 0.8;
+      const wind = { charge: 0.75, slam: 0.95, leap: 1.0, spin: 0.6, shots: 0.5, mines: 0.55, summon: 0.8 }[k] || 0.7;
+      o.atk = { k, t: wind, wind };
+      if (k === 'slam') telegraphs.push({ x: o.x, y: o.y, r: 115, t: wind, max: wind, dmg: 26 });
+      if (k === 'leap') { o.atk.to = { x: here.x, y: here.y }; telegraphs.push({ x: here.x, y: here.y, r: 80, t: wind, max: wind, dmg: 24 }); }
+      return 0;
+    }
+    A.t -= dt; o.flash = Math.max(o.flash, 0.04);
+    if (A.k === 'charge') {
+      if (A.t > 0) { A.ang = o.a; return 0; }
+      if (A.dash === undefined) A.dash = 0.6;
+      A.dash -= dt; o.a = A.ang;
+      if (!A.hit && d < 30) { A.hit = true; hurtPlayer(20); }
+      if (A.dash <= 0) bossRest(o, 1.3);
+      return 340;
+    }
+    if (A.t > 0) return 0;
+    if (A.k === 'slam') { shake.add(0.4); bossRest(o, 1.1); }
+    else if (A.k === 'leap') {
+      if (!inBuilding(A.to.x, A.to.y, 8)) { o.x = A.to.x; o.y = A.to.y; }
+      shake.add(0.4); bossRest(o, 1.2);
+    } else if (A.k === 'spin') {
+      const rings = o.phase2 ? 2 : 1;
+      for (let r = 0; r < rings; r++) { const off = Math.random() * TAU + r * 0.3, n = 10 + r * 2; for (let i = 0; i < n; i++) bolt(o, off + i * TAU / n, 150 + r * 60, 8); }
+      bossRest(o, 0.9);
+    } else if (A.k === 'shots') {
+      const n = o.phase2 ? 7 : 5, a0 = Math.atan2(here.y - o.y, here.x - o.x);
+      for (let i = 0; i < n; i++) bolt(o, a0 + (i - (n - 1) / 2) * 0.22, 270, 9);
+      bossRest(o, 0.7);
+    } else if (A.k === 'mines') {
+      const n = o.phase2 ? 6 : 4;
+      for (let i = 0; i < n; i++) { const a = i * TAU / n + Math.random(), r = 45 + Math.random() * 80, t = 1.5 + i * 0.12; telegraphs.push({ x: here.x + Math.cos(a) * r, y: here.y + Math.sin(a) * r, r: 52, t, max: t, dmg: 20 }); }
+      bossRest(o, 0.9);
+    } else if (A.k === 'summon') {
+      const n = o.twist === 'swarm' ? 3 : 2;
+      for (let i = 0; i < n; i++) { const q = around(o, i + 1); spawnMob(q.x, q.y, GANG[2][i % GANG[2].length], { guard: o, awake: true, ...(o.pit ? { pit: true, pay: 0 } : {}) }); }
+      bossRest(o, 0.6);
+    } else bossRest(o, 0.5);
+    return 0;
+  }
+  function updateBossFx(dt) {
+    for (let i = telegraphs.length - 1; i >= 0; i--) {
+      const t = telegraphs[i];
+      if ((t.t -= dt) > 0) continue;
+      telegraphs.splice(i, 1);
+      if (t.dmg) hurtAt(t.x, t.y, t.r, t.dmg);
+      for (let k = 0; k < 8; k++) fx.emit({ x: t.x, y: t.y, vx: Gfx.rand(-140, 140), vy: Gfx.rand(-140, 140), drag: 3, life: 0.35, size: 3, color: '#ff8a65', shape: 'spark' });
+      shake.add(0.12);
+    }
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i];
+      if (!b) continue;
+      b.t -= dt; b.x += b.vx * dt; b.y += b.vy * dt;
+      if (b.t <= 0 || inBuilding(b.x, b.y)) { bolts.splice(i, 1); continue; }
+      const h = player.car || player;
+      if (Math.hypot(h.x - b.x, h.y - b.y) < (player.car ? 22 : 11)) { bolts.splice(i, 1); hurtPlayer(b.dmg); }
+    }
+  }
+  function drawBossFx2d() {
+    for (const t of telegraphs) {
+      const k = 1 - t.t / t.max;
+      ctx.fillStyle = `rgba(255,60,60,${0.1 + 0.25 * k})`; ctx.strokeStyle = `rgba(255,120,100,${0.5 + 0.4 * k})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(t.x, t.y, t.r * k, 0, TAU); ctx.stroke();
+    }
+    for (const o of mobs) if (o.boss && o.atk && o.atk.k === 'charge' && o.atk.t > 0) {
+      ctx.strokeStyle = 'rgba(255,80,80,0.55)'; ctx.lineWidth = 16;
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(o.x + Math.cos(o.a) * 260, o.y + Math.sin(o.a) * 260); ctx.stroke();
+    }
+    ctx.fillStyle = '#ff8a65';
+    for (const b of bolts) { ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, TAU); ctx.fill(); }
+  }
+  function drawBossFx3d() {
+    for (const t of telegraphs) {
+      const k = 1 - t.t / t.max;
+      ctx.strokeStyle = `rgba(255,110,90,${0.5 + 0.4 * k})`; ctx.fillStyle = `rgba(255,60,60,${0.1 + 0.2 * k})`; ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const q = project(t.x + Math.cos(i / 28 * TAU) * t.r, groundAt(t.x, t.y) + 2, t.y + Math.sin(i / 28 * TAU) * t.r);
+        if (!q) continue;
+        if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y);
+      }
+      ctx.fill(); ctx.stroke();
+    }
+    for (const o of mobs) if (o.boss && o.atk && o.atk.k === 'charge' && o.atk.t > 0) {
+      const a = project(o.x, groundAt(o.x, o.y) + 3, o.y), b = project(o.x + Math.cos(o.a) * 260, groundAt(o.x, o.y) + 3, o.y + Math.sin(o.a) * 260);
+      if (a && b) { ctx.strokeStyle = 'rgba(255,80,80,0.6)'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+    }
+    ctx.fillStyle = '#ff8a65';
+    for (const b of bolts) { const q = project(b.x, groundAt(b.x, b.y) + 14, b.y); if (q) { ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, TAU); ctx.fill(); } }
+  }
+  function drawBossBar() {
+    const o = mobs.find(m => m.boss && !m.ko && (m.awake || m.hp < m.max));
+    if (!o) return;
+    const w = 320, x = W / 2 - w / 2, y = 62;
+    Gfx.card(ctx, x - 8, y - 20, w + 16, 44);
+    Gfx.text(ctx, `${o.boss}${o.phase2 ? ' · furious' : ''}${o.tired > 0 ? ' · OPEN!' : ''}`, W / 2, y - 7, { size: 13, stroke: null, color: o.tired > 0 ? '#ffd54f' : '#ffcdd2' });
+    Gfx.bar(ctx, x, y + 3, w, 9, Math.max(0, o.hp) / o.max, o.phase2 ? '#ff7043' : '#ff5252');
+    if (o.twist) Gfx.text(ctx, TWIST_TAG[o.twist], W / 2, y + 20, { size: 10, stroke: null, color: '#b0bec5' });
+  }
+  // Janitor: gang members that belonged to a finished mini mode or siege go home.
+  function sweepSpecials() {
+    const inMini = mission && mission.kind === 'mini', st = storyStep();
+    for (let i = mobs.length - 1; i >= 0; i--) {
+      const o = mobs[i], boss = o.boss ? o : o.guard;
+      if ((o.pit || o.dummy || (boss && boss.pit)) && !inMini) mobs.splice(i, 1);
+      else if (o.wave && !(st && st.t === 'survive')) mobs.splice(i, 1);
+    }
+    if (!inMini) {
+      for (const c of cars) if (c.derby) { c.derby = false; c.keep = false; }
+      if (rangeSave) { if (s.guns && s.guns[rangeSave.id] !== undefined) s.guns[rangeSave.id] = rangeSave.n; rangeSave = null; }
+    }
+  }
   function updateGangs(dt) {
     if (area) return;
     hurtT += dt; punchT -= dt;
     if (hurtT > 3) grit = Math.min(100, grit + dt * 20);
     const here = player.car || player, st = storyStep();
+    sweepSpecials();
     if (st && st.t === 'boss' && !mobs.includes(st.mob)) spawnBoss(st);
     // The gang's turf: a few of them loitering somewhere in town.
-    if (!turf && (turfT -= dt) <= 0) {
+    if (!turf && !(mission && mission.kind === 'mini') && (turfT -= dt) <= 0) {
       turf = randomSidewalk(700, 1800);
       for (let k = 0; k < 4; k++) { const q = around(turf, k); spawnMob(q.x, q.y, GANG[2][k % GANG[2].length], { turf: true }); }
     }
     if (turf && !mobs.some(o => o.turf && !o.ko)) { turf = null; turfT = 90; }
     else if (turf && dist(turf, here) > 2600) { for (let i = mobs.length - 1; i >= 0; i--) if (mobs[i].turf) mobs.splice(i, 1); turf = null; turfT = 20; }
+    updateBossFx(dt);
     const car = player.car, fast = car && speedOf(car) > 90;
     for (let i = mobs.length - 1; i >= 0; i--) {
       const o = mobs[i];
+      if (!o) continue;
       o.flash = Math.max(0, (o.flash || 0) - dt);
       if (o.ko) { if ((o.ko += dt) > 4) mobs.splice(i, 1); continue; }
+      if (o.dummy) { if ((o.life -= dt) <= 0) mobs.splice(i, 1); continue; }
       // A boss you've walked away from the job on goes home, and takes the guards along.
       const boss = o.boss ? o : o.guard;
-      if (boss && !boss.ko && !(st && st.mob === boss)) { mobs.splice(i, 1); continue; }
+      if (boss && !boss.ko && !boss.pit && !(st && st.mob === boss)) { mobs.splice(i, 1); continue; }
       const dx = here.x - o.x, dy = here.y - o.y, d = Math.hypot(dx, dy) || 1;
       if (fast && d < 28 && o.cool <= 0.5) { o.cool = 1; hurtMob(o, o.boss ? 40 : 200); if (o.ko) continue; }
+      if (o.burn > 0) { o.burn -= dt; hurtMob(o, 9 * dt, 'gun'); if (o.ko) continue; }
       if (!o.awake && d < (o.turf ? 170 : 260)) { o.awake = true; if (o.turf) say(`${GANG[0]} turf`, 'They want you gone', 2, '#ff8a80'); }
-      if (d > 700 && !o.boss) o.awake = false;
+      if (d > 700 && !o.boss && !o.pit && !o.wave) o.awake = false;
       o.cool -= dt;
       if (!o.awake) continue;
+      if (o.stun > 0) { o.stun -= dt; continue; }
       o.a = Math.atan2(dy, dx);
       let sp = o.speed;
-      if (o.boss) {
-        o.moveT -= dt;
-        if (o.move === 'charge') {
-          if (o.dash > 0) { o.dash -= dt; o.a = o.dashA; sp = 330; }
-          else if (o.moveT <= 0) { o.dash = 0.7; o.dashA = o.a; o.moveT = 4; }
-        } else if (o.moveT <= 0 && d < 420) {
-          o.moveT = o.move === 'summon' ? 9 : 4;
-          if (o.move === 'slam') { o.warn = 0.8; }
-          else if (o.move === 'shots') { for (let k = 0; k < 3; k++) mobShot(o, here, 6); }
-          else if (mobs.filter(m => m.guard === o && !m.ko).length < 4) for (let k = 0; k < 2; k++) { const q = around(o, k + 1); spawnMob(q.x, q.y, GANG[2][k], { guard: o, awake: true }); }
-        }
-        if (o.warn > 0) { sp = 0; o.flash = 0.05; if ((o.warn -= dt) <= 0) { shake.add(0.4); if (d < 110) hurtPlayer(30); if (mobs[i] !== o) return; } }
-      }
+      if (o.boss) { sp = bossAI(o, dt, here, d); if (mobs[i] !== o) return; }
       const ranged = o.kind === 'shooter' && !o.boss;
       if (ranged && d < 170) sp = 0;
       if (d > 14) {
@@ -4953,7 +5153,8 @@
         o.step += dt * (sp ? 11 : 0);
         collideWorld(o, q => [[q.x, q.y]], 7);
       }
-      if (o.cool <= 0 && d < o.reach && (!car || ranged)) {
+      const busy = o.boss && (o.atk || o.tired > 0);
+      if (o.cool <= 0 && d < o.reach && (!car || ranged) && !busy) {
         o.cool = ranged ? 1.8 : 1.1;
         if (ranged) mobShot(o, here, o.hit); else hurtPlayer(o.hit);
         if (!mobs.length) return;      // you were jumped
@@ -4971,20 +5172,25 @@
     if (Math.random() < 0.65) hurtPlayer(n);
   }
   const mobAt = (x, y) => mobs.find(o => !o.ko && Math.hypot(o.x - x, o.y - y) < (o.boss ? 15 : 10));
-  const mobColor = o => (o.flash ? '#ffffff' : o.boss ? '#b71c1c' : GANG[1]);
+  const mobColor = o => (o.flash ? '#ffffff' : o.dummy ? '#ff9800' : o.boss ? (o.phase2 ? '#ff3d00' : '#b71c1c') : o.stun > 0 ? '#80deea' : GANG[1]);
   function mobBar(o, x, y) {
     if (o.ko) return Gfx.text(ctx, '💫', x, y, { size: 11, stroke: null });
     if (!o.boss && o.hp >= o.max) return;
+    if (o.dummy && o.hp >= o.max) return;
     const w = o.boss ? 46 : 18;
     ctx.fillStyle = '#000000aa'; ctx.fillRect(x - w / 2, y, w, 4);
     ctx.fillStyle = o.boss ? '#ff5252' : '#ffd54f'; ctx.fillRect(x - w / 2, y, w * o.hp / o.max, 4);
     if (o.boss) Gfx.text(ctx, o.boss, x, y - 8, { size: 11 });
+    if (o.boss && o.tired > 0) Gfx.text(ctx, '⭐ OPEN', x, y + 14, { size: 11, color: '#ffd54f' });
+    else if (o.stun > 0) Gfx.text(ctx, '⚡', x, y - 8, { size: 11, stroke: null });
+    else if (o.burn > 0) Gfx.text(ctx, '🔥', x, y - 8, { size: 11, stroke: null });
   }
   function drawGangs2d(vis) {
     for (const o of mobs) if (vis(o.x, o.y)) {
       ctx.save(); ctx.translate(o.x, o.y); if (o.boss) ctx.scale(1.7, 1.7);
       drawPerson(0, 0, o.a, mobColor(o), '#e0ac69', o.step, !!o.ko);
       ctx.restore();
+      if (o.boss && !o.ko && o.twist === 'shield' && mobs.some(g => g.guard === o && !g.ko)) { ctx.strokeStyle = `rgba(128,216,255,${0.5 + 0.3 * Math.sin(time * 8)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(o.x, o.y, 24, 0, TAU); ctx.stroke(); }
       mobBar(o, o.x, o.y - (o.boss ? 26 : 18));
     }
     if (!player.car && grit < 100) { ctx.fillStyle = '#000000aa'; ctx.fillRect(player.x - 14, player.y + 14, 28, 4); ctx.fillStyle = '#66bb6a'; ctx.fillRect(player.x - 14, player.y + 14, 28 * Math.max(0, grit) / 100, 4); }
@@ -5838,6 +6044,198 @@
   for (const [title, world] of [['Blind Spots', 'city'], ['Salt and Sirens', 'port'], ['Sea of Tranquility', 'moon'], ['Drill Bay Nine', 'farside'], ['Last Transmission', 'shackle']]) if (world === WORLD_ID) addBoss(STORY.find(c => c.title === title));
   if (WORLD_ID === 'city') addBoss(STORY[STORY.length - 1], { voss: true });
 
+  // ---------- Side stories ----------
+  // Every place has two or three of its own (tales.js): three short chapters each, ending in a
+  // lieutenant of Voss's with moves of its own, and a page of the Meridian file for the book.
+  const cloneCh = ch => ({ ...ch, lines: [...ch.lines], steps: ch.steps.map(x => ({ ...x })) });
+  const TALE_LIST = (GC_TALES.TALES[WORLD_ID] || []).map(t => ({ ...t, chapters: t.chapters.map(cloneCh) }));
+  for (const t of TALE_LIST) addBoss(t.chapters[t.chapters.length - 1], { foe: t.foe });
+  const TALE_TOTAL = Object.values(GC_TALES.TALES).reduce((n, l) => n + l.length, 0);
+  const taleById = id => { for (const [w, l] of Object.entries(GC_TALES.TALES)) { const t = l.find(x => x.id === id); if (t) return { ...t, world: w }; } return null; };
+  function filesHtml() {
+    const got = s.files.map(taleById).filter(Boolean);
+    if (!got.length) return '';
+    return `<p style="margin:14px 0 4px"><b>The Meridian file (${got.length}/${TALE_TOTAL})</b></p>${got.map(t => `<p style="text-align:left;margin:4px 0"><b>${t.name}</b> <small>· ${WORLD_NAME(t.world)}</small><br>${t.file}</p>`).join('')}${got.length >= TALE_TOTAL ? `<p style="text-align:left"><b>The whole file.</b> ${GC_TALES.DOSSIER}</p>` : ''}`;
+  }
+  function startTale(t) {
+    const at = s.tales[t.id] || 0, ch = t.chapters[at];
+    if (!ch || mission) return;
+    mission = { kind: 'story', ch, tale: t, steps: ch.steps.map(x => ({ ...x })), i: 0, label: ch.title };
+    startStep();
+  }
+  function talePanel(t) {
+    const at = s.tales[t.id] || 0, ch = t.chapters[at];
+    if (!ch) return boardPanel('tales');
+    const armed = !ch.steps.some(x => x.t === 'holdup' || x.t === 'shoot') || Object.keys(s.guns || {}).length;
+    const blocked = !armed ? 'You\'ll need a gun for this one: try 🔫 Bullseye Guns.' : mission ? 'Finish your current job first.' : stars ? 'Lose the cops first.' : '';
+    ui.show({
+      title: `🗒️ ${t.name} · ${at + 1}/${t.chapters.length}: ${ch.title}`,
+      html: `<p style="text-align:left"><b>${ch.who}</b></p>${ch.lines.map(l => `<p style="text-align:left">${l}</p>`).join('')}<p class="gc-cash">${money(ch.reward)}</p>${blocked ? `<p style="color:#ff8a80">${blocked}</p>` : ''}${at === t.chapters.length - 1 ? `<p class="muted-note">A showdown with ${t.foe[0]} ends this one.</p>` : ''}`,
+      button: blocked ? 'Back' : 'Let\'s go',
+      onAction: () => { if (blocked) return boardPanel('tales'); ui.hide(); startTale(t); },
+    });
+  }
+  function taleChapterDone(m, ch) {
+    const t = m.tale, n = (s.tales[t.id] = (s.tales[t.id] || 0) + 1), done = n >= t.chapters.length;
+    earn(ch.reward, player.x, player.y - 40, ch.title);
+    sfx.good();
+    if (done) {
+      if (!s.files.includes(t.id)) s.files.push(t.id);
+      Arcade.flag('getaway-tale');
+      if (s.files.length >= TALE_TOTAL) { Arcade.flag('getaway-files'); earn(150000, player.x, player.y - 70, 'The whole file'); }
+      persist();
+      ui.show({ title: `🗒️ ${t.name}: done`, html: `<p style="text-align:left">${t.file}</p><p class="muted-note">Added to the Meridian file in your story book (J): ${s.files.length}/${TALE_TOTAL} pages.</p>${s.files.length >= TALE_TOTAL ? `<p style="text-align:left"><b>${GC_TALES.DOSSIER}</b></p>` : ''}`, button: 'Keep playing', onAction: () => ui.hide() });
+    } else {
+      say(`${t.name}: ${ch.title} done`, `Next: ${t.chapters[n].title} (press B)`, 3, '#ffd54f');
+      persist();
+    }
+  }
+  function updateSurvive(dt, st) {
+    st.left -= dt;
+    const here = player.car || player;
+    if ((st.spawnT -= dt) <= 0 && mobs.filter(o => o.wave && !o.ko).length < 5) {
+      st.spawnT = 3.2;
+      const p = ringPos(here, 260 + Math.random() * 80);
+      spawnMob(p.x, p.y, GANG[2][Math.floor(Math.random() * GANG[2].length)], { wave: true, awake: true, pay: 0 });
+    }
+    if (st.left <= 0) { for (const o of mobs) if (o.wave && !o.ko) o.ko = 0.01; nextStep(); }
+  }
+  function ringPos(c, r) {
+    for (let k = 0; k < 12; k++) {
+      const a = Math.random() * TAU, x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r;
+      if (!inBuilding(x, y, 14)) return { x, y };
+    }
+    return { x: c.x, y: c.y };
+  }
+
+  // ---------- Mini modes ----------
+  // Short, self-contained challenges you can start anywhere from the board (B). They pay cash, keep
+  // a personal best, and never touch your story.
+  const MINI = {
+    pit: { name: 'Brawl Pit', icon: '🥊', on: 'foot', blurb: 'Five waves of the local gang, then their champion. Fists, guns and fenders all work.' },
+    rush: { name: 'Checkpoint Rush', icon: '🏁', on: 'car', blurb: 'Drive through eight rings. Each one buys you five more seconds.' },
+    derby: { name: 'Demolition Derby', icon: '💥', on: 'car', blurb: 'Six old wrecks are parked round town. Smash them all in 60 seconds.' },
+    range: { name: 'Shooting Range', icon: '🎯', on: 'foot', blurb: 'Pop target dummies for 45 seconds with whichever gun you have drawn. Ammo is on the house.' },
+  };
+  const miniBest = id => (s.mini || {})[id] || 0;
+  const miniBestText = id => ({ pit: `${miniBest(id)}/6 waves`, rush: `${miniBest(id)}/8 rings`, derby: `${miniBest(id)}/6 wrecks`, range: `${miniBest(id)} targets` })[id];
+  let rangeSave = null;
+  function startMini(id) {
+    if (mission) return say('Finish your job first', '', 2, '#ff8a80');
+    if (stars) return say('Lose the cops first', '', 2, '#ff8a80');
+    if ((id === 'rush' || id === 'derby') && !player.car) return say('Get in a car first', 'Press E next to one', 2.4, '#ff8a80');
+    if (id === 'range' && !s.gun) return say('Draw a gun first', 'Press Q (Bullseye Guns sells them)', 2.6, '#ff8a80');
+    ui.hide();
+    if ((id === 'pit' || id === 'range') && player.car) exitCar(false);
+    const M = MINI[id], m = mission = { kind: 'mini', mode: id, label: M.name, t: 0 };
+    if (id === 'pit') { m.wave = 0; m.gap = 1.5; }
+    else if (id === 'rush') { m.needsCar = true; m.i = 0; m.left = 35; m.rings = []; let from = player; for (let k = 0; k < 8; k++) { const q = randomSidewalk(350, 900, from); m.rings.push(q); from = q; } }
+    else if (id === 'derby') {
+      m.needsCar = true; m.left = 60; m.cars = [];
+      for (let k = 0; k < 6; k++) { const q = randomSidewalk(250, 800), c = makeCar(Arcade.pick(['sedan', 'van', 'taxi', 'compact']), q.x, q.y, Math.random() * TAU, 'parked'); c.keep = c.derby = true; c.hp = Math.min(c.hp, 90); m.cars.push(c); }
+    } else if (id === 'range') { m.left = 45; m.hits = 0; m.spawnT = 0; rangeSave = { id: s.gun, n: s.guns[s.gun] }; s.guns[s.gun] = 60; }
+    say(M.name, M.blurb, 3.4, '#ffd54f');
+  }
+  function endMini(m, ok, text, pay = 0, score = 0) {
+    if (mission !== m) return;
+    mission = null;
+    for (const c of cars) if (c.derby) { c.derby = false; c.keep = false; }
+    if (rangeSave) { if (s.guns && s.guns[rangeSave.id] !== undefined) s.guns[rangeSave.id] = rangeSave.n; rangeSave = null; }
+    const best = score > miniBest(m.mode);
+    if (best) s.mini[m.mode] = score;
+    if (pay) earn(pay, player.x, player.y - 40, m.label);
+    say(ok ? `${m.label}: done!` : `${m.label}: over`, `${text}${pay ? ' · ' + money(pay) : ''}${best ? ' · new best!' : ''}`, 3.6, ok ? '#9be37a' : '#fff59d');
+    if (ok) { sfx.good(); Arcade.flag('getaway-mini'); } else sfx.bad();
+    persist();
+  }
+  function updateMini(dt) {
+    const m = mission, pc = player.car, here = pc || player;
+    m.t += dt;
+    if (m.needsCar && !pc) return endMini(m, false, 'You left the car');
+    if (m.mode === 'pit') {
+      const alive = mobs.some(o => o.pit && !o.ko);
+      if (alive) { m.gap = 2.2; return; }
+      if ((m.gap -= dt) > 0) return;
+      if (m.wave >= 6) return endMini(m, true, 'The pit is clear', 9000, 6);
+      m.wave++;
+      m.gap = 2.2;
+      if (m.wave < 6) {
+        for (let k = 0; k < 2 + m.wave; k++) { const p = ringPos(here, 220 + Math.random() * 90); spawnMob(p.x, p.y, GANG[2][k % GANG[2].length], { pit: true, awake: true, pay: 0 }); }
+        say(`Wave ${m.wave} of 5`, '', 1.6, '#ffd54f');
+      } else {
+        const kit = BOSS_KIT[WORLD_ID] || BOSS_KIT.city;
+        makeBoss([`${GANG[3]}'s Champion`, GANG[4], 480, kit[0], kit[1]], ringPos(here, 260), { pit: true, awake: true, pay: 0 });
+        say('The champion steps in', MOVE_TEXT[GANG[4]], 3, '#ff5252');
+      }
+    } else if (m.mode === 'rush') {
+      m.left -= dt;
+      const r = m.rings[m.i];
+      if (Math.hypot(here.x - r.x, here.y - r.y) < 48) {
+        m.i++; m.left += 5;
+        pops.add('+5 s', r.x, r.y - 30, { color: '#9be37a', size: 16 });
+        sfx.pickup();
+        if (m.i >= m.rings.length) return endMini(m, true, `${Math.ceil(m.left)} s to spare`, 2500 + Math.round(m.left) * 60, 8);
+      }
+      if (m.left <= 0) endMini(m, false, `${m.i}/8 rings`, m.i * 250, m.i);
+    } else if (m.mode === 'derby') {
+      m.left -= dt;
+      const n = m.cars.filter(c => c.broken).length;
+      if (n >= m.cars.length) return endMini(m, true, `All ${n} wrecked`, 3000 + Math.round(m.left) * 50, n);
+      if (m.left <= 0) endMini(m, false, `${n}/6 wrecked`, n * 400, n);
+    } else if (m.mode === 'range') {
+      m.left -= dt;
+      if (rangeSave && s.gun === rangeSave.id && s.guns[s.gun] < 5) s.guns[s.gun] = 30;
+      const alive = mobs.filter(o => o.dummy && !o.ko).length;
+      if (alive < 4 && (m.spawnT -= dt) <= 0) {
+        m.spawnT = 0.6;
+        const p = ringPos(here, 130 + Math.random() * 190);
+        spawnMob(p.x, p.y, 'brawler', { dummy: true, range: true, hp: 20, max: 20, life: 6, pay: 0, awake: true });
+      }
+      if (m.left <= 0) endMini(m, m.hits >= 8, `${m.hits} targets`, m.hits * 250, m.hits);
+    }
+  }
+  function miniTarget(m) {
+    if (m.mode === 'rush') { const r = m.rings[m.i]; return r && { x: r.x, y: r.y, color: '#ffffff' }; }
+    if (m.mode === 'derby') { let b = null, bd = Infinity; for (const c of m.cars) if (!c.broken) { const k = dist(c, player); if (k < bd) { bd = k; b = c; } } return b && { x: b.x, y: b.y, color: '#ff8a65' }; }
+    return null;
+  }
+  function miniText(m) {
+    if (m.mode === 'pit') return m.wave < 6 ? `Brawl Pit: wave ${Math.max(1, m.wave)}/5 · ${mobs.filter(o => o.pit && !o.ko).length} left` : `Brawl Pit: beat the champion`;
+    if (m.mode === 'rush') return `Checkpoint Rush: ring ${m.i + 1}/8 · ${Math.ceil(m.left)} s`;
+    if (m.mode === 'derby') return `Demolition Derby: ${m.cars.filter(c => c.broken).length}/6 wrecked · ${Math.ceil(m.left)} s`;
+    return `Shooting Range: ${m.hits} hit · ${Math.ceil(m.left)} s`;
+  }
+
+  // ---------- The board (B) ----------
+  function boardPanel(tab = 'tales') {
+    if (area) return;
+    const tabs = [['tales', 'Side stories'], ['mini', 'Mini modes'], ['files', 'File']];
+    let body = '';
+    if (tab === 'tales') {
+      body = TALE_LIST.map(t => {
+        const at = s.tales[t.id] || 0, done = at >= t.chapters.length;
+        return `<div class="gc-row"><span class="gc-ico">${done ? '✅' : '🗒️'}</span><span class="gc-info"><b>${t.name}</b> <em>${Math.min(at, t.chapters.length)}/${t.chapters.length}</em><small>${done ? 'Finished · ' + t.who : `${t.who}: ${t.blurb}`}${done ? '' : ` · next: ${t.chapters[at].title}`}</small></span>
+          <button class="btn gc-buy" type="button" data-tale="${t.id}" ${done ? 'disabled' : ''}>${done ? 'Done' : at ? 'Continue' : 'Start'}</button></div>`;
+      }).join('') + `<p class="muted-note" style="margin-top:8px">${Object.entries(GC_TALES.TALES).filter(([id]) => id !== WORLD_ID).map(([id, l]) => `${placeIcon(id)} ${WORLD_NAME(id)} ${l.reduce((n, t) => n + Math.min(s.tales[t.id] || 0, 3), 0)}/${l.length * 3}`).join(' · ')}</p>`;
+    } else if (tab === 'mini') {
+      body = Object.entries(MINI).map(([id, M]) => `<div class="gc-row"><span class="gc-ico">${M.icon}</span><span class="gc-info"><b>${M.name}</b> <em>${M.on === 'car' ? 'in a car' : 'on foot'}</em><small>${M.blurb} Best: ${miniBestText(id)}</small></span>
+          <button class="btn gc-buy" type="button" data-mini="${id}">Play</button></div>`).join('');
+    } else {
+      body = `<div style="max-height:46vh;overflow-y:auto">${filesHtml() || '<p class="muted-note">Finish a side story and a page of the Meridian file turns up here.</p>'}</div>`;
+    }
+    ui.show({
+      title: `📋 ${WORLD_NAME(WORLD_ID)} board`,
+      html: `<div class="gc-tabs">${tabs.map(([id, label]) => `<button class="btn ${tab === id ? '' : 'secondary'}" type="button" data-btab="${id}">${label}</button>`).join('')}</div><div class="gc-list">${body}</div><p style="font-size:12px;color:var(--muted)">Side stories: ${s.files.length}/${TALE_TOTAL} pages of the Meridian file.</p>`,
+      button: 'Close',
+      onAction: () => ui.hide(),
+      onRender: panel => {
+        panel.querySelectorAll('[data-btab]').forEach(b => b.addEventListener('click', () => boardPanel(b.dataset.btab)));
+        panel.querySelectorAll('[data-tale]').forEach(b => b.addEventListener('click', () => talePanel(TALE_LIST.find(t => t.id === b.dataset.tale))));
+        panel.querySelectorAll('[data-mini]').forEach(b => b.addEventListener('click', () => startMini(b.dataset.mini)));
+      },
+    });
+  }
+
   // ---------- PvP online: bounties and player cops (opt-in) ----------
   // Free roam stays friendly unless you switch PvP on. With it on, being wanted (2★ or more) puts a
   // bounty on you that other PvP players can see. Ram a wanted player's car (or, as a player cop,
@@ -6560,7 +6958,7 @@
     enterNearest, exitCar, enterArea, buyCar, buyPerk, buyGun, sellBag, takeCar, rideMetro,
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
-    storyPanel, mobs, hurtMob, GANGS, get storyReset() { return storyReset; }, bookPanel, bookHtml, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
+    storyPanel, mobs, hurtMob, GANGS, TALE_LIST, startTale, startMini, boardPanel, bolts, telegraphs, makeBoss, BOSS_KIT, taleChapterDone, get storyReset() { return storyReset; }, bookPanel, bookHtml, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
     CARS, carSprite, nextStep, mapClick, hintTarget, get waypoint() { return waypoint; }, WORLD_ID, WORLDS, LOCAL_STORY, POLICE, fly, locked, worldMapPanel, openCasino, upgradeGun, PROPS, buyProp, hasProp, collectTill, realtyPanel, ferryPanel, rocketPanel, travel, get travelling() { return travelling; },
     worldProgress, clearStars, onPvp, setPvp, setDuty, bountyOf, saveView, checkRamps, sprintGate, footSpeed, get sprinting() { return sprinting; },
     ghostHelis, news, alerts, reportCrime, get friend() { return friend; }, get tracers() { return tracers; },
