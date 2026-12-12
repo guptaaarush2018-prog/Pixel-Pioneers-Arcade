@@ -21,7 +21,7 @@ function cloneRun(run) {
     },
   };
 }
-const P_VAL = { might: 9, mightTemp: 0, poise: 7, cogs: 7, ward: 4, brambles: 3, metal: 5, demon: 24, venom: 8, noxious: 14, storm: 14, flywheel: 16, capacitor: 8, grand: 22, perpetual: 22, nextEnergy: 6, nextDraw: 4, mend: 5, keepBlock: 2, contagion: 6, dazed: -5, exposed: -6, brittle: -4, blight: -4, soaked: -6 };
+const P_VAL = { might: 9, mightTemp: 0, poise: 7, cogs: 7, ward: 4, brambles: 3, metal: 5, demon: 24, venom: 8, noxious: 14, storm: 14, flywheel: 16, capacitor: 8, grand: 22, perpetual: 22, nextEnergy: 6, nextDraw: 4, mend: 5, keepBlock: 2, contagion: 6, dazed: -5, exposed: -6, brittle: -4, blight: -4, soaked: -6, glow: 2.2, pilot: 16, tallflame: 5, prism: 4, ashes: 4, everflame: 16 };
 function value(run) {
   const cb = run.cb, p = cb.p;
   if (cb.over) return cb.won ? 1e5 + p.hp * 10 : -1e6;
@@ -31,7 +31,7 @@ function value(run) {
     if (m.dmg) inc += Core.attackValue(e, p, m.dmg) * (m.hits || 1);
     const b = e.st.blight || 0;
     v -= Math.max(1, e.hp - b * Math.min(4, (b + 1) / 2)) + 14 + e.block * 0.6;
-    v -= (e.st.might || 0) * 2;
+    v -= (e.st.might || 0) * 2 + (e.st.reborn ? e.max / 2 + 14 : 0);
     v += Math.min(3, e.st.exposed || 0) * 5 + Math.min(3, e.st.dazed || 0) * 3;
   }
   const lost = Math.max(0, inc - p.block);

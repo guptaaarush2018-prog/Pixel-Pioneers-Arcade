@@ -426,7 +426,7 @@
   function startTurn(run) {
     const cb = run.cb, p = cb.p;
     cb.turn++;
-    cb.played = cb.attacks = cb.skills = 0;
+    cb.played = cb.attacks = cb.skills = cb.flares = 0;
     if (p.st.keepBlock) delete p.st.keepBlock;
     else p.block = 0;
     if (p.st.blight > 0) {
@@ -440,11 +440,17 @@
     delete p.st.nextEnergy;
     if (p.st.demon) addStatus(run, p, 'might', p.st.demon);
     if (p.st.flywheel) gainCogs(run, p.st.flywheel);
+    if (p.st.pilot) { gainGlow(run, p.st.pilot); if (cb.over) return; }
     if (p.st.noxious) for (const e of alive(cb)) applyStatus(run, e, 'blight', p.st.noxious);
     for (const id of run.relics) RELICS[id].turnStart?.(k);
     const n = BASE_DRAW + (p.st.storm || 0) + relicSum(run, 'drawBonus') + (p.st.nextDraw || 0) + (cb.turn === 1 ? relicSum(run, 'firstDraw') : 0);
     delete p.st.nextDraw;
     drawCards(run, n);
+    // Burning can use up every attack; a fight must never be impossible to finish.
+    if (run.hero === 'lampwright' && !cb.over && ![cb.hand, cb.draw, cb.discard].some(pile => pile.some(c => cardDef(c).type === 'atk'))) {
+      k.add('l_strike', 'hand');
+      cb.hand[cb.hand.length - 1].spark = true;
+    }
     fx('turn', { turn: cb.turn });
   }
 
@@ -508,6 +514,50 @@
     if (hasRelic(run, 'oldcog')) n += 1;
     addStatus(run, p, 'cogs', n);
     if (p.st.capacitor) gainBlock(run, p, p.st.capacitor);
+  }
+
+  // Glow: every 5 is spent on a Flare, a burst of light that hits every enemy.
+  const FLARE_AT = 5, FLARE_DMG = 10;
+  function gainGlow(run, n) {
+    const cb = run.cb, p = cb.p;
+    addStatus(run, p, 'glow', n);
+    while (!cb.over && p.st.glow >= FLARE_AT) {
+      p.st.glow -= FLARE_AT;
+      if (!p.st.glow) delete p.st.glow;
+      flare(run);
+    }
+  }
+  function flare(run) {
+    const cb = run.cb, p = cb.p;
+    if (cb.over) return;
+    cb.flares = (cb.flares || 0) + 1;
+    fx('flare', { who: p });
+    if (p.st.everflame && cb.flares === 1) { cb.energy += p.st.everflame; fx('energy', { n: p.st.everflame }); }
+    if (p.st.prism) gainBlock(run, p, p.st.prism);
+    for (const e of alive(cb)) hurt(run, e, FLARE_DMG + (p.st.tallflame || 0), p, false);
+    if (hasRelic(run, 'tinderbox')) for (const e of alive(cb)) applyStatus(run, e, 'exposed', 1);
+  }
+  function exhaustCard(run, c) {
+    const cb = run.cb;
+    // The free Ember Flick leaves nothing behind, so burning it every turn can't grow the pile.
+    if (c.spark) return;
+    cb.exhaust.push(c);
+    fx('exhaust', { card: c });
+    if (cb.p.st.ashes && !cb.over) gainBlock(run, cb.p, cb.p.st.ashes);
+  }
+  // Burn: exhaust cards from hand, curses and junk first, then at random.
+  function burnCards(run, n) {
+    const cb = run.cb;
+    let done = 0;
+    while (done < n && cb.hand.length) {
+      const junk = cb.hand.filter(c => cardDef(c).type === 'cur');
+      const c = rpick(run, 'cmb', junk.length ? junk : cb.hand);
+      cb.hand.splice(cb.hand.indexOf(c), 1);
+      fx('burn', { card: c });
+      exhaustCard(run, c);
+      done++;
+    }
+    return done;
   }
 
   function loseHp(run, who, n, src) {
@@ -615,6 +665,9 @@
       healRun(n) { const h = heal(run, n); if (h > 0) fx('heal', { who: p, n: h }); },
       maxHp(n) { p.max += n; p.hp += n; run.maxHp += n; fx('heal', { who: p, n }); },
       cogs(n) { gainCogs(run, n); },
+      glow(n) { gainGlow(run, n); },
+      flare() { flare(run); },
+      burn(n) { return burnCards(run, n); },
       add(id, where, n = 1) {
         for (let i = 0; i < n; i++) {
           const c = { uid: cb.nextCardUid++, id, up: 0, tmp: true };
@@ -666,7 +719,7 @@
     if (d.type === 'skl') for (const e of alive(cb)) if (e.st.enrage) addStatus(run, e, 'might', e.st.enrage);
     for (const id of run.relics) if (!cb.over || cb.won) RELICS[id].play?.(k, d);
     if (d.type === 'pow') { cb.powers.push(c); fx('power', { card: c }); }
-    else if (exhausts(c)) { cb.exhaust.push(c); fx('exhaust', { card: c }); }
+    else if (exhausts(c)) exhaustCard(run, c);
     else { cb.discard.push(c); fx('discard', { card: c }); }
     return true;
   }

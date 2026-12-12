@@ -363,6 +363,7 @@
     meta.unlocks.win1 = true;
     meta.best = Math.max(meta.best, Core.score(run));
     Arcade.flag('inkwell-win');
+    if (run.hero === 'lampwright') Arcade.flag('inkwell-lamp');
     if (['inkblade', 'tidecaller', 'clocksmith'].every(h => meta.wins[h])) Arcade.flag('inkwell-all3');
     saveMeta();
   }
@@ -582,6 +583,13 @@
       } else if (t === 'cog') {
         const el = whoEl(d.target);
         if (el) { const c = centre(el); burst(c.x, c.y, '#e3a23b', 10, 200, 'star'); }
+      } else if (t === 'flare') {
+        const el = whoEl(d.who);
+        if (el) { floater(el, '🏮 Flare!', 'heal'); const c = centre(el); burst(c.x, c.y, '#ffd76a', 34, 420, 'star'); }
+        sfx.hit(true);
+      } else if (t === 'burn') {
+        const el = whoEl(run.cb.p);
+        if (el) { floater(el, `🔥 ${Core.cardName(d.card)}`, 'st'); const c = centre(el); burst(c.x, c.y + c.h * 0.4, '#ff8a3d', 10, 180); }
       } else if (t === 'energy') {
         const el = ink.querySelector('.energy'); if (el) flashEl(el, 'pop');
       } else if (t === 'phoenix') {

@@ -19,10 +19,15 @@
       relic: 'mainspring', deck: ['c_strike', 'c_strike', 'c_strike', 'c_strike', 'c_guard', 'c_guard', 'c_guard', 'c_guard', 'c_windup', 'c_windup'],
       blurb: 'A tinkerer with a backpack of gears. Cogs zap enemies at the end of every turn.',
     },
+    lampwright: {
+      id: 'lampwright', name: 'The Lampwright', short: 'Lampwright', hp: 76, color: '#5b8cff', deep: '#16255a',
+      relic: 'wick', deck: ['l_strike', 'l_strike', 'l_strike', 'l_strike', 'l_guard', 'l_guard', 'l_guard', 'l_guard', 'l_kindle', 'l_tinder'],
+      blurb: 'A night-walker with a lamp on a pole. Build Glow until it Flares, and burn spare cards for fuel.',
+    },
   };
-  const HERO_LIST = ['inkblade', 'tidecaller', 'clocksmith'];
-  const CH = { i: 'inkblade', t: 'tidecaller', c: 'clocksmith', n: 'neutral', x: 'curse' };
-  const CH_COLOR = { i: '#e0524f', t: '#22b3aa', c: '#e3a23b', n: '#8f86d8', x: '#5b4a6e' };
+  const HERO_LIST = ['inkblade', 'tidecaller', 'clocksmith', 'lampwright'];
+  const CH = { i: 'inkblade', t: 'tidecaller', c: 'clocksmith', l: 'lampwright', n: 'neutral', x: 'curse' };
+  const CH_COLOR = { i: '#e0524f', t: '#22b3aa', c: '#e3a23b', l: '#5b8cff', n: '#8f86d8', x: '#5b4a6e' };
 
   // ---------- Keywords (tooltips) ----------
   const KEYWORDS = {
@@ -36,6 +41,9 @@
     Brambles: 'Whoever attacks this takes that much damage back.',
     Ward: 'Cancels the next debuff that would be applied.',
     Cogs: 'At the end of your turn, your Cogs zap a random enemy for damage equal to the number of Cogs.',
+    Glow: 'When you reach 5 Glow, you spend 5 and Flare: 10 damage to ALL enemies.',
+    Flare: 'Deals 10 damage to ALL enemies. Might does not change it.',
+    Burn: 'Exhaust another card from your hand: a curse if you are holding one, otherwise a random card. If you run out of attacks, you are dealt an Ember Flick.',
     Exhaust: 'Removed from your deck until the end of this fight.',
     Unplayable: 'This card cannot be played.',
     Droplet: 'A 0-cost attack: deal 4 damage, Exhaust.',
@@ -56,6 +64,12 @@
     brambles: { name: 'Brambles', color: '#79c267', icon: 'thorn', desc: 'Attackers take {n} damage back.' },
     ward: { name: 'Ward', color: '#ffe08a', icon: 'star', desc: 'Cancels the next {n} debuff(s).' },
     cogs: { name: 'Cogs', color: '#f0b54a', icon: 'gear', desc: 'End of turn: zap a random enemy for {n} damage.' },
+    glow: { name: 'Glow', color: '#ffd76a', icon: 'lantern', desc: 'At 5 Glow, spend 5 and Flare: 10 damage to ALL enemies.' },
+    tallflame: { name: 'Taller Flame', color: '#ff9a4a', icon: 'flame', desc: 'Each Flare deals {n} more damage.' },
+    prism: { name: 'Prism Glass', color: '#9ecbff', icon: 'gem', desc: 'Whenever you Flare, gain {n} Block.' },
+    pilot: { name: 'Pilot Light', color: '#ffd76a', icon: 'candle', desc: 'Start of turn: gain {n} Glow.' },
+    ashes: { name: 'Banked Ashes', color: '#b8b0c4', icon: 'pot', desc: 'Whenever one of your cards is Exhausted, gain {n} Block.' },
+    everflame: { name: 'Everflame', color: '#ffe066', icon: 'bolt', desc: 'Your first Flare each turn gives {n} Energy.' },
     rising: { name: 'Rising', color: '#ff5e7e', icon: 'arrowup', desc: 'Gains {n} Might at the end of each of its turns.' },
     enrage: { name: 'Enrage', color: '#ff4040', icon: 'flame', desc: 'Gains {n} Might whenever you play a Skill.' },
     mend: { name: 'Mend', color: '#6fe0a2', icon: 'heart', desc: 'Heals {n} HP at the end of turn, then goes down by 1.' },
@@ -78,7 +92,7 @@
   };
 
   // ---------- Cards ----------
-  // ch: i/t/c/n/x · type: atk/skl/pow/cur · rar: s(tarter) c u r x(special) · tgt: one/all/none
+  // ch: i/t/c/l/n/x · type: atk/skl/pow/cur · rar: s(tarter) c u r x(special) · tgt: one/all/none
   // v: values ({d} damage, {b} block, {n} {m} numbers, ex: exhaust) · u: upgrade overrides · play(k)
   const CARDS = {};
   function C(id, ch, name, type, rar, cost, tgt, icon, v, u, txt, play, flavor = '', extra = {}) {
@@ -183,6 +197,39 @@
   C('c_failsafe', 'c', 'Failsafe', 'skl', 'u', 1, 'none', 'shield', { b: 8, n: 1 }, { b: 11 }, 'Gain {b} Block and {n} Ward.', k => { k.block(k.v.b); k.self('ward', k.v.n); }, 'For when, not if.');
   C('c_meltdown', 'c', 'Meltdown', 'atk', 'r', 2, 'all', 'flame', { d: 8, n: 2, ex: true }, { n: 3 }, 'Deal {d} damage to ALL enemies, plus {n} for each Cog.', k => k.hitAll(k.v.d + k.v.n * (k.p.st.cogs || 0)), 'That smell is fine. Probably.');
 
+  // Lampwright: Glow builds to a Flare at 5; Burn feeds spare cards (and curses) to the lamp
+  C('l_strike', 'l', 'Ember Flick', 'atk', 's', 1, 'one', 'flame', { d: 6 }, { d: 9 }, 'Deal {d} damage.', k => k.hit(k.t, k.v.d), 'Mind the sparks.');
+  C('l_guard', 'l', 'Lamp Guard', 'skl', 's', 1, 'none', 'shield', { b: 5 }, { b: 8 }, 'Gain {b} Block.', k => k.block(k.v.b), 'The dark keeps its distance.');
+  C('l_kindle', 'l', 'Kindle', 'skl', 's', 1, 'none', 'lantern', { n: 5 }, { n: 7 }, 'Gain {n} Glow.', k => k.glow(k.v.n), 'A small light is still a light.');
+  C('l_tinder', 'l', 'Tinder', 'skl', 's', 0, 'none', 'page', { n: 2, m: 1 }, { n: 3 }, 'Burn {m:card}. Draw {n:card}.', k => { k.burn(k.v.m); k.draw(k.v.n); }, 'Old drafts burn best.');
+  C('l_match', 'l', 'Strike a Match', 'atk', 'c', 0, 'one', 'candle', { d: 3, n: 1 }, { d: 5, n: 2 }, 'Deal {d} damage. Gain {n} Glow.', k => { k.hit(k.t, k.v.d); k.glow(k.v.n); }, 'Away from you, always.');
+  C('l_singe', 'l', 'Singe', 'atk', 'c', 1, 'one', 'flame', { d: 8, n: 2 }, { d: 11, n: 3 }, 'Deal {d} damage. Gain {n} Glow.', k => { k.hit(k.t, k.v.d); k.glow(k.v.n); }, 'Crisp around the edges.');
+  C('l_glass', 'l', 'Blown Glass', 'skl', 'c', 1, 'none', 'bubble', { b: 7, n: 1 }, { b: 9, n: 2 }, 'Gain {b} Block and {n} Glow.', k => { k.block(k.v.b); k.glow(k.v.n); }, 'Do not lean on it.');
+  C('l_sweep', 'l', 'Beam Sweep', 'atk', 'c', 1, 'all', 'arc', { d: 6, n: 1 }, { d: 8, n: 2 }, 'Deal {d} damage to ALL enemies. Gain {n} Glow.', k => { k.hitAll(k.v.d); k.glow(k.v.n); }, 'Nowhere left to lurk.');
+  C('l_poker', 'l', 'Hot Poker', 'atk', 'c', 1, 'one', 'sword', { d: 12, m: 1 }, { d: 16 }, 'Burn {m:card}. Deal {d} damage.', k => { k.burn(k.v.m); k.hit(k.t, k.v.d); }, 'Fresh from the grate.');
+  C('l_smoke', 'l', 'Smoke Screen', 'skl', 'c', 1, 'all', 'fog', { b: 5, n: 1 }, { b: 8 }, 'Gain {b} Block. Apply {n} Dazed to ALL enemies.', k => { k.block(k.v.b); k.applyAll('dazed', k.v.n); }, 'Cough.');
+  C('l_trim', 'l', 'Trim the Wick', 'skl', 'c', 1, 'none', 'scissors', { n: 2, m: 1 }, { n: 3 }, 'Draw {n:card}. Gain {m} Glow.', k => { k.draw(k.v.n); k.glow(k.v.m); }, 'Less smoke, more light.');
+  C('l_shutter', 'l', 'Storm Shutter', 'skl', 'c', 1, 'none', 'shield2', { b: 7, n: 6 }, { b: 9, n: 8 }, 'Gain {b} Block. If you have had a Flare this turn, gain {n} more.', k => { k.block(k.v.b); if (k.cb.flares > 0) k.gainBlockRaw(k.v.n); }, 'Let the wind try.');
+  C('l_flint', 'l', 'Flint and Steel', 'atk', 'c', 1, 'one', 'twin', { d: 4, n: 1 }, { d: 5, n: 2 }, 'Deal {d} damage twice. Gain {n} Glow.', k => { k.hit(k.t, k.v.d, 2); k.glow(k.v.n); }, 'Click. Click. Whoosh.');
+  C('l_harsh', 'l', 'Harsh Light', 'atk', 'c', 1, 'one', 'eye', { d: 6, n: 2 }, { d: 8, n: 3 }, 'Deal {d} damage. Apply {n} Exposed.', k => { k.hit(k.t, k.v.d); k.apply(k.t, 'exposed', k.v.n); }, 'Every flaw shows.');
+  C('l_wax', 'l', 'Wax Wall', 'skl', 'c', 1, 'none', 'candle', { b: 11, m: 1 }, { b: 15 }, 'Burn {m:card}. Gain {b} Block.', k => { k.burn(k.v.m); k.block(k.v.b); }, 'Sets in seconds.');
+  C('l_pilot', 'l', 'Pilot Light', 'pow', 'u', 1, 'none', 'candle', { n: 2 }, { n: 3 }, 'At the start of your turn, gain {n} Glow.', k => k.self('pilot', k.v.n), 'It never quite goes out.');
+  C('l_tall', 'l', 'Taller Flame', 'pow', 'u', 1, 'none', 'flame', { n: 5 }, { n: 8 }, 'Each Flare deals {n} more damage.', k => k.self('tallflame', k.v.n), 'Watch the curtains.');
+  C('l_prism', 'l', 'Prism Glass', 'pow', 'u', 1, 'none', 'gem', { n: 5 }, { n: 7 }, 'Whenever you Flare, gain {n} Block.', k => k.self('prism', k.v.n), 'Seven colors, all of them solid.');
+  C('l_ashes', 'l', 'Banked Ashes', 'pow', 'u', 1, 'none', 'pot', { n: 4 }, { n: 6 }, 'Whenever one of your cards is Exhausted, gain {n} Block.', k => k.self('ashes', k.v.n), 'Still warm underneath.');
+  C('l_bonfire', 'l', 'Bonfire', 'atk', 'u', 2, 'all', 'burst', { d: 14, m: 1 }, { d: 19 }, 'Burn {m:card}. Deal {d} damage to ALL enemies.', k => { k.burn(k.v.m); k.hitAll(k.v.d); }, 'Bring marshmallows.');
+  C('l_stoke', 'l', 'Stoke', 'skl', 'u', 0, 'none', 'steam', { m: 1, n: 1 }, { n: 2 }, 'Burn {m:card}. Gain {n} Energy.', k => { k.burn(k.v.m); k.energy(k.v.n); }, 'Feed it. It is hungry.');
+  C('l_lens', 'l', 'Burning Lens', 'atk', 'u', 1, 'one', 'sun', { d: 9, n: 3 }, { d: 11, n: 4 }, 'Deal {d} damage, plus {n} for each Glow you have.', k => k.hit(k.t, k.v.d + k.v.n * (k.p.st.glow || 0)), 'Hold still, please.');
+  C('l_flash', 'l', 'Flashover', 'skl', 'u', 1, 'all', 'sparkle', { ex: true }, { ex: false }, 'Flare now. Your Glow stays.', k => k.flare(), 'Everything catches at once.');
+  C('l_night', 'l', 'Night Light', 'skl', 'u', 1, 'none', 'heart', { b: 6, n: 3, ex: true }, { b: 8, n: 4 }, 'Gain {b} Block and {n} Mend.', k => { k.block(k.v.b); k.self('mend', k.v.n); }, 'Nothing under the bed. Checked.');
+  C('l_soot', 'l', 'Soot Coat', 'skl', 'u', 1, 'none', 'cloud', { b: 6, n: 2 }, { b: 8, n: 3 }, 'Gain {b} Block, plus {n} for each card in your Exhaust pile.', k => k.block(k.v.b + k.v.n * k.cb.exhaust.length), 'It suits you.');
+  C('l_firefly', 'l', 'Firefly Swarm', 'atk', 'u', 1, 'one', 'star', { d: 2, n: 4 }, { n: 5 }, 'Deal {d} damage {n} times. Gain 1 Glow.', k => { k.hit(k.t, k.v.d, k.v.n); k.glow(1); }, 'Tiny. Furious. Glowing.');
+  C('l_ever', 'l', 'Everflame', 'pow', 'r', 2, 'none', 'infinity', { n: 1 }, { cost: 1 }, 'Your first Flare each turn gives {n} Energy.', k => k.self('everflame', k.v.n), 'Older than the atlas.');
+  C('l_sunrise', 'l', 'Sunrise', 'atk', 'r', 3, 'all', 'sun', { d: 16, n: 5 }, { d: 22 }, 'Deal {d} damage to ALL enemies. Gain {n} Glow.', k => { k.hitAll(k.v.d); k.glow(k.v.n); }, 'The night shift is over.');
+  C('l_pyre', 'l', 'Pyre', 'atk', 'r', 1, 'one', 'flame', { d: 8, ex: true }, { d: 11 }, 'Burn your whole hand. Deal {d} damage for each card burned.', k => { const n = k.burn(99); k.hit(k.t, k.v.d, n); }, 'Everything must go.');
+  C('l_lighthouse', 'l', 'Lighthouse', 'skl', 'r', 2, 'none', 'tower', { b: 17, n: 5 }, { b: 23 }, 'Gain {b} Block and {n} Glow.', k => { k.block(k.v.b); k.glow(k.v.n); }, 'Home is this way.');
+  C('l_wildfire', 'l', 'Wildfire', 'atk', 'r', 2, 'one', 'burst', { d: 14, n: 4 }, { d: 16, n: 6 }, 'Deal {d} damage, plus {n} for each card in your Exhaust pile.', k => k.hit(k.t, k.v.d + k.v.n * k.cb.exhaust.length), 'It remembers all its fuel.');
+
   // Neutral (shops, events)
   C('n_bandage', 'n', 'Paper Patch', 'skl', 'u', 0, 'none', 'heart', { n: 4, ex: true }, { n: 6 }, 'Heal {n} HP.', k => k.heal(k.v.n), 'Mends a torn corner.');
   C('n_lantern', 'n', 'Glowworm Jar', 'skl', 'u', 0, 'none', 'lantern', { n: 2, ex: true }, { n: 3 }, 'Draw {n:card}.', k => k.draw(k.v.n), 'Light shows two new paths.');
@@ -212,6 +259,7 @@
   R('inkpot', 'Ink Pot', 'start', 'pot', '#e0524f', 'At the end of each fight, heal 6 HP.', { combatEnd: k => k.healRun(6) }, { ch: 'inkblade' });
   R('seaglass', 'Sea Glass', 'start', 'gem', '#22b3aa', 'Draw 2 extra cards on your first turn of each fight.', { firstDraw: 2 }, { ch: 'tidecaller' });
   R('mainspring', 'Mainspring', 'start', 'gear', '#e3a23b', 'Start each fight with 2 Cogs.', { combatStart: k => k.cogs(2) }, { ch: 'clocksmith' });
+  R('wick', 'Everburning Wick', 'start', 'candle', '#5b8cff', 'Start each fight with 4 Glow.', { combatStart: k => k.glow(4) }, { ch: 'lampwright' });
 
   R('acorn', 'Paper Acorn', 'c', 'acorn', '#c98d5a', 'Raise your max HP by 10.', { pickup: run => { run.maxHp += 10; run.hp += 10; } });
   R('nib', 'Opening Nib', 'c', 'quill', '#ffd166', 'Your first attack each fight deals 8 extra damage.', { combatStart: k => { k.cb.nib = 8; } });
@@ -239,6 +287,7 @@
   R('whetstone', 'Whetstone', 'u', 'stone', '#b8c4d4', 'When picked up, upgrade 2 random attacks.', { pickup: (run, api) => api.upgradeRandom(run, 2, 'atk') });
   R('pearl', 'Tidal Pearl', 'u', 'pearl', '#bff3ef', 'Whenever you apply Blight, apply 1 more.', {}, { ch: 'tidecaller' });
   R('oldcog', 'Old Cog', 'u', 'gear', '#c9a35a', 'Whenever you gain Cogs, gain 1 more.', {}, { ch: 'clocksmith' });
+  R('tinderbox', 'Tinderbox', 'u', 'flame', '#ffb347', 'Whenever you Flare, apply 1 Exposed to ALL enemies.', {}, { ch: 'lampwright' });
   R('ribbon', 'Grudge Ribbon', 'u', 'ribbon', '#ff5f5f', 'Whenever you lose HP from one of your cards, gain 1 Might.', {}, { ch: 'inkblade' });
   R('urchin', 'Urchin Spine', 'u', 'thorn', '#b07cff', 'Whenever an enemy is defeated, deal 7 damage to ALL other enemies.', { kill: k => k.hitAll(7, 1, true) });
   R('seal', 'Red Wax Seal', 'u', 'seal', '#e0524f', 'Start elite and boss fights with 3 Might.', { combatStart: k => { if (k.cb.kind !== 'fight') k.self('might', 3); } });
