@@ -125,7 +125,7 @@ class Bot {
       if (want === 'metro' || (gc.stars && !gc.seen)) {
         const from = gc.inMarker || gc.stations[0];
         const to = gc.stations.filter(x => x !== from).sort((a, b) => D(b, gc.player) - D(a, gc.player))[0];
-        if (gc.rideMetro(from, to)) { this.log(gc.stars ? '🚇 Escaped on the subway' : '🚇 Rode the subway'); if (this.chase) this.chase.how = 'escaped (subway)'; }
+        if (gc.buyTicket(from, to)) { this.log(gc.stars ? '🚇 Escaped on the subway' : '🚇 Rode the subway'); if (this.chase) this.chase.how = 'escaped (subway)'; }
         this.route = null;
         if (this.goal && this.goal.panel === 'metro') this.goal = null;
       }
@@ -579,6 +579,7 @@ class Bot {
   // ---------- Inside ----------
 
   inArea(dt) {
+    if (this.gc.area.kind === 'metro') return this.inMetro();
     const gc = this.gc, A = gc.area, s = gc.s, inp = this.input;
     if (!this.areaPlan || this.areaPlan.A !== A) this.areaPlan = { A, T: 0, leave: false, skip: new Set() };
     const plan = this.areaPlan;
@@ -635,6 +636,19 @@ class Bot {
     const step = this.areaStep(A, target);
     inp.x = step.x; inp.y = step.y;
     inp.boost = (A.called || (A.watched && gc.stars)) && !night ? true : A.called;
+  }
+
+  // On the platform: wait by the edge, then walk in through the nearest open door and stay put.
+  inMetro() {
+    const gc = this.gc, A = gc.area, T = A.tr, inp = this.input, EDGE = gc.consts.METRO.EDGE;
+    if (A.aboard || gc.inTrain(A.px, A.py)) return;
+    let tx = A.px, ty = EDGE + 50;
+    if (T.st === 'open') {
+      const dx = gc.metroDoors(T).sort((a, b) => Math.abs(a - A.px) - Math.abs(b - A.px))[0];
+      tx = dx; ty = Math.abs(dx - A.px) > 4 ? EDGE + 50 : 70;
+    }
+    const ddx = tx - A.px, ddy = ty - A.py, m = Math.hypot(ddx, ddy);
+    if (m > 3) { inp.x = ddx / m; inp.y = ddy / m; }
   }
 
   // One step toward a point inside, on a 10 px grid round the walls and furniture.

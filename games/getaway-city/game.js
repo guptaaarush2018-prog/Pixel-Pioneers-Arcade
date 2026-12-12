@@ -3837,9 +3837,18 @@
   }
 
   function updateArea(dt) {
-    const A = area, c = controls();
+    const A = area;
+    if (A.kind === 'metro') return updateMetro(dt);
     A.t += dt;
-    // Walking: top-down in Classic view; in 3D, turn and walk like outside.
+    const m = areaWalk(A, dt, areaSolid);
+    A.noise = Math.max(0, A.noise - (m > 0 ? 1 : 6) * dt);
+    updateRoom(A, dt);
+  }
+
+  // Walking inside an area: top-down in Classic view; in 3D, turn and walk like outside.
+  // Returns how hard you pushed the stick (0 when standing still).
+  function areaWalk(A, dt, solid) {
+    const c = controls();
     let mx = c.x, my = c.y, m;
     const wantMove = view3d ? (c.stick ? -c.stick.y * c.stick.m : -c.y) > 0 : (c.stick ? c.stick.m > 0 : !!(c.x || c.y));
     sprinting = sprintGate(c.boost && wantMove);
@@ -3860,12 +3869,16 @@
     if (m > 0) {
       const k = Math.max(1, Math.hypot(mx, my)), vx = mx / k * sp, vy = my / k * sp;
       A.walk += dt * (sprinting ? 14 : 9);
-      if (!areaSolid(A.px + vx * dt, A.py, 9)) A.px += vx * dt;
-      if (!areaSolid(A.px, A.py + vy * dt, 9)) A.py += vy * dt;
+      if (!solid(A.px + vx * dt, A.py, 9)) A.px += vx * dt;
+      if (!solid(A.px, A.py + vy * dt, 9)) A.py += vy * dt;
       A.noise += (sprinting ? 22 : 1.5) * dt;
     } else sprinting = false;
     tickStamina(dt);
-    A.noise = Math.max(0, A.noise - (m > 0 ? 1 : 6) * dt);
+    return m;
+  }
+
+  // A house or a shop: the front door, grabbing things, the alarm and the owner.
+  function updateRoom(A, dt) {
     // Out the front door.
     if (A.py > A.h - 22 && Math.abs(A.px - A.w / 2) < 44) return leaveArea();
     // The nearest thing you can grab, or the keypad, held with E.
@@ -3934,6 +3947,7 @@
   const floatsIn = [];
 
   function drawArea() {
+    if (area.kind === 'metro') return drawMetro();
     const A = area, g = ctx;
     // The whole room fits on screen.
     const z = Math.min(W / (A.w + 40), H / (A.h + 40)), cx = A.w / 2, cy = A.h / 2;
@@ -4006,6 +4020,7 @@
   }
 
   function drawAreaHud() {
+    if (area.kind === 'metro') return drawMetroHud();
     const A = area;
     const title = A.kind === 'shop' ? `🏪 ${A.door.name}` : A.door.kane ? "🏠 Kane's house" : '🏠 House';
     Gfx.card(ctx, 12, 12, 260, 40);
@@ -4113,6 +4128,7 @@
   }
 
   function renderArea3d(dt) {
+    if (area.kind === 'metro') return renderMetro3d(dt);
     const A = area, gl = G3.gl;
     if (!A.mesh) A.mesh = areaMesh(A);
     if (!cam3i.ready) { cam3i.a = A.a; cam3i.ready = true; }
@@ -4181,6 +4197,7 @@
 
   // Labels over the loot and the people, on the HUD layer.
   function drawAreaLabels3d() {
+    if (area.kind === 'metro') return drawMetroLabels3d();
     const A = area;
     for (const l of A.loot) {
       const q = project(l.x, 22 + (l.id === 'register' ? 18 : 0) + Math.sin(time * 4 + l.x) * 2, l.y);
@@ -4602,13 +4619,22 @@
   }
 
   // The subway: a quick way across town, and a way out of a chase if nobody sees you go down.
+  // The ticket window is on the street; the trains themselves run below (see "The subway: real
+  // trains"). buyTicket takes you down to the platform; arriveMetro puts you up the stairs at the
+  // other end once your train gets in.
   const METRO_FARE = 25;
-  function rideMetro(from, to) {
-    const fare = metroFare(), wanted = stars;
-    if (metroBlock() || s.cash < fare || to === from) return false;
+  function buyTicket(from, to) {
+    const fare = metroFare();
+    if (area || metroBlock() || s.cash < fare || to === from || stations.indexOf(to) < 0) return false;
     s.cash -= fare;
     if (player.car) exitCar(true);
-    player.x = to.x; player.y = to.y + 46; player.vx = player.vy = 0;
+    carried = null;
+    metroWait = null;
+    enterPlatform(from, to, fare);
+    return true;
+  }
+  function arriveMetro(to, wanted) {
+    player.x = to.x; player.y = to.y + 46; player.vx = player.vy = 0; player.a = Math.PI / 2;
     cam.x = player.x - W / 2 / cam.z; cam.y = player.y - H / 2 / cam.z;
     cam3.ready = false;
     // A fresh street around you, and the police (if any) left behind.
@@ -4623,21 +4649,20 @@
     const left = Math.floor(wanted / 3);
     if (wanted && !left) clearStars('Slipped away on the subway');
     else if (wanted) { stars = left; evadeT = 0; unseenT = 0; heli = null; lastSeen = { x: to.x, y: to.y }; say('They radioed ahead', `${'★'.repeat(left)} left: they'll search round ${to.name}`, 2.4, '#ff8a80'); }
-    else say(to.name, 'Doors closing…', 1.8, '#f48fb1');
+    else say(to.name, 'Up the stairs and out', 1.8, '#f48fb1');
     Arcade.tone({ freq: 660, to: 440, dur: 0.3, type: 'triangle', vol: 0.05 });
     persist();
-    return true;
   }
   function metroPanel(from) {
-    const block = metroBlock();
+    const block = metroBlock(), fare = metroFare();
     const rows = stations.filter(m => m !== from).map(m => `<div class="gc-row"><span class="gc-ico">🚇</span><span class="gc-info"><b>${m.name}</b><small>${Math.round(dist(m, from) / 10)} m away</small></span>
-      <button class="btn gc-buy" type="button" data-go="${stations.indexOf(m)}" ${block || s.cash < metroFare() ? 'disabled' : ''}>${money(metroFare())}</button></div>`).join('');
+      <button class="btn gc-buy" type="button" data-go="${stations.indexOf(m)}" ${block || s.cash < fare ? 'disabled' : ''}>${money(fare)}</button></div>`).join('');
     ui.show({
       title: `🚇 ${from.name}`,
-      html: `<p>Ride the subway across town. Your car stays parked here.${stars && !block ? ` <b>Nobody saw you come in. A train shakes most of the heat${stars >= 3 ? `, but they'll radio ahead (${'★'.repeat(Math.floor(stars / 3))} left)` : ''}.</b>` : ''}</p><div class="gc-list">${rows}</div>${block ? `<p style="color:#ff8a80">${block}</p>` : ''}`,
+      html: `<p>Buy a ticket and head down to the platform: the next train is due in a few seconds. Your car stays parked up here, and the stairs back up refund the fare if you change your mind.${stars && !block ? ` <b>Nobody saw you come in. A train shakes most of the heat${stars >= 3 ? `, but they'll radio ahead (${'★'.repeat(Math.floor(stars / 3))} left)` : ''}.</b>` : ''}</p><div class="gc-list">${rows}</div>${block ? `<p style="color:#ff8a80">${block}</p>` : ''}`,
       button: 'Leave',
       onAction: () => ui.hide(),
-      onRender: panel => panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { if (rideMetro(from, stations[+b.dataset.go])) ui.hide(); })),
+      onRender: panel => panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { if (buyTicket(from, stations[+b.dataset.go])) ui.hide(); })),
     });
   }
 
@@ -5385,6 +5410,682 @@
     if (!metroWait) return;
     if (inMarker !== metroWait || !overlayEl.hidden) { if (inMarker !== metroWait) metroWait = null; return; }
     if (!metroBlock()) { const m = metroWait; metroWait = null; metroPanel(m); }
+  }
+
+  // ---------- The subway: real trains ----------
+  // A ticket takes you down to the platform: its own area, like a house, so the city waits up top
+  // and nothing on the map changes. A three-car train pulls in out of the west tunnel, stops and
+  // opens its doors. Walk in through any open door and it chimes, shuts up and pulls out east;
+  // you watch the platform, the tunnel lights and then the city slide past the windows, and the
+  // next station loads. Nobody on board after two minutes: the doors close and it leaves without
+  // you (another one's along soon). The stairs at the back take you up again, fare refunded.
+  // The platform's (x, y) is the 3D (x, z), as indoors. The track runs along x, the train heads +x,
+  // and the platform is on the train's +y side.
+  const PW = 1000, PH = 430;                      // the platform area
+  const EDGE = 124;                               // where the platform drops away to the track
+  const CAR_L = 300, CAR_GAP = 8, CARS_N = 3;
+  const TRAIN_L = CARS_N * CAR_L + (CARS_N - 1) * CAR_GAP;
+  const STOP_X = (PW - TRAIN_L) / 2;              // where the back of the train stops
+  const DOOR_W = 44, DOOR_AT = [75, 225];         // door openings (centres along each car)
+  const WIN_AT = [[14, 47], [103, 147], [153, 197], [253, 286]];
+  const SEATS_S = [[8, 53], [97, 203], [247, 292]];
+  const WIN0 = 9, WIN1 = 26, ROOF = 29;          // window band and ceiling height inside the cars
+  const HALL = 70;                                // the station's ceiling
+  const PILLARS = [150, 330, 670, 850], BENCHES = [[120, 220], [780, 880]];
+  const OPEN0 = 1500, OPEN1 = 4300;               // the stretch of line that runs in the open air
+  const FAR = 1150;                               // how far up the tunnel an arriving train starts
+  const T_DUE = 5, T_NEXT = 20, T_COME = 6, T_DOOR = 0.9, T_DWELL = 120, T_BEAT = 2.5, T_VIEW = 6, T_LOAD = 2.4;
+  const LINE_COL = '#ec407a';
+
+  const carX = (T, c) => T.x + c * (CAR_L + CAR_GAP);
+  function metroDoors(T) { const out = []; for (let c = 0; c < CARS_N; c++) for (const d of DOOR_AT) out.push(carX(T, c) + d); return out; }
+  const trainHere = T => T.st !== 'due';
+  // Standing inside the train (in the cars or the gangways between them, not the doorway).
+  const inTrain = (x, y, A = area) => !!A && A.kind === 'metro' && trainHere(A.tr) && y > 28 && y < 108 && x > A.tr.x + 4 && x < A.tr.x + TRAIN_L - 4;
+
+  function enterPlatform(from, to, fare) {
+    const T = 14;
+    area = {
+      kind: 'metro', from, to, fare, wanted: stars, w: PW, h: PH,
+      solids: [wall(0, EDGE, T, PH), wall(PW - T, EDGE, PW, PH), wall(0, PH - T, PW / 2 - 44, PH), wall(PW / 2 + 44, PH - T, PW, PH),
+        ...PILLARS.map(x => thing(x - 12, 290, x + 12, 314, '#cfd8dc', '')), ...BENCHES.map(([a, b]) => thing(a, 374, b, 392, '#8d6e63', ''))],
+      px: PW / 2, py: PH - 40, a: -Math.PI / 2, walk: 0, t: 0, noise: 0, loot: [],
+      tr: { st: 'due', wait: T_DUE, t: 0, x: STOP_X - FAR, v: 0, door: 0, dwell: 0, beat: 0 },
+      rects: [], aboard: false, ride: 0, look: 0, view: 150, load: null, missed: 0,
+    };
+    area.rects = trainRects(area.tr);
+    cam3i.ready = false;
+    sfx.door();
+    say(`🚇 ${from.name}`, `Train to ${to.name} due in ${T_DUE} s`, 2.4, '#f48fb1');
+  }
+
+  // Back up the stairs without riding: the ticket's refunded.
+  function leavePlatform() {
+    const A = area;
+    if (!A || A.kind !== 'metro') return;
+    area = null;
+    s.cash += A.fare;
+    player.x = A.from.x; player.y = A.from.y + 46; player.a = Math.PI / 2; player.vx = player.vy = 0;
+    cam.x = player.x - W / 2 / cam.z; cam.y = player.y - H / 2 / cam.z;
+    cam3.ready = false;
+    inMarker = A.from;
+    sfx.door();
+    say('Back up on the street', `Ticket refunded (${money(A.fare)})`, 2, '#f48fb1');
+    persist();
+  }
+
+  function finishRide() {
+    const A = area;
+    area = null;
+    arriveMetro(A.to, A.wanted);
+  }
+
+  // What you can't walk through: the track (except into the train, through an open door), the
+  // train's walls, seats and gangways, and the platform's own walls, pillars and benches.
+  function trainRects(T) {
+    if (!trainHere(T)) return [{ x1: -1e5, y1: -1e3, x2: 1e5, y2: EDGE }];
+    const x0 = T.x, x1 = T.x + TRAIN_L, r = [];
+    const R = (a, b, c, d) => r.push({ x1: a, y1: b, x2: c, y2: d });
+    R(-1e5, -1e3, x0 + 6, EDGE); R(x1 - 14, -1e3, 1e5, EDGE);     // off either end, and the driver's cab
+    R(x0, -1e3, x1, 28);                                          // the far wall
+    // The near wall, down to the platform edge, with gaps where the doors stand open.
+    if (T.door < 0.75) R(x0, 110, x1, EDGE);
+    else {
+      let a = x0;
+      for (const dx of metroDoors(T)) { R(a, 110, dx - DOOR_W / 2, EDGE); a = dx + DOOR_W / 2; }
+      R(a, 110, x1, EDGE);
+    }
+    for (let c = 0; c < CARS_N; c++) {
+      const cx = carX(T, c);
+      R(cx + 10, 28, cx + CAR_L - 10, 42);                          // the long bench on the far side
+      for (const [a, b] of SEATS_S) R(cx + a, 98, cx + b, 110);    // seats between the doors
+      if (c) { R(cx - CAR_GAP - 4, 28, cx + 4, 51); R(cx - CAR_GAP - 4, 87, cx + 4, 110); }   // the gangway from the car behind
+    }
+    return r;
+  }
+  function metroSolid(x, y, r) {
+    const A = area, hit = b => x > b.x1 - r && x < b.x2 + r && y > b.y1 - r && y < b.y2 + r;
+    if (y > EDGE - r && (x < r || x > PW - r || y > PH - r)) return true;
+    return A.solids.some(hit) || A.rects.some(hit);
+  }
+
+  // Someone in a doorway as the doors shut ends up on whichever side they were leaning.
+  function settleDoorway(A) {
+    for (const dx of metroDoors(A.tr)) {
+      if (Math.abs(A.px - dx) > DOOR_W / 2 + 9 || A.py < 101 || A.py > EDGE + 10) continue;
+      A.py = A.py < EDGE ? 100 : EDGE + 12;
+      A.px = clamp(A.px, dx - DOOR_W / 2 + 10, dx + DOOR_W / 2 - 10);
+    }
+  }
+
+  const chime = (hi = true) => { Arcade.tone({ freq: hi ? 988 : 784, dur: 0.22, type: 'sine', vol: 0.05 }); Arcade.tone({ freq: hi ? 784 : 659, dur: 0.3, type: 'sine', vol: 0.05, delay: 0.24 }); };
+
+  function stepTrain(A, dt) {
+    const T = A.tr;
+    T.t += dt;
+    if (T.st === 'due') {
+      if ((T.wait -= dt) <= 0) { T.st = 'coming'; T.t = 0; Arcade.tone({ freq: 70, to: 110, dur: 1.4, type: 'sawtooth', vol: 0.03 }); }
+    } else if (T.st === 'coming') {
+      // Brakes all the way in from the tunnel, and stops with every door on the platform.
+      const u = Math.min(1, T.t / T_COME);
+      T.x = STOP_X - FAR * (1 - u) * (1 - u);
+      T.v = 2 * FAR * (1 - u) / T_COME;
+      if (u >= 1) { T.st = 'opening'; T.t = 0; T.v = 0; chime(true); }
+    } else if (T.st === 'opening') {
+      T.door = Math.min(1, T.t / T_DOOR);
+      if (T.door >= 1) { T.st = 'open'; T.t = 0; T.dwell = 0; T.beat = 0; }
+    } else if (T.st === 'open') {
+      T.dwell += dt;
+      const on = inTrain(A.px, A.py, A);
+      T.beat = on ? T.beat + dt : 0;
+      if ((on && T.beat >= T_BEAT) || T.dwell >= T_DWELL) { T.st = 'closing'; T.t = 0; settleDoorway(A); chime(false); }
+    } else if (T.st === 'closing') {
+      T.door = Math.max(0, 1 - T.t / T_DOOR);
+      if (T.door <= 0) {
+        T.st = 'leaving'; T.t = 0; T.v = 0;
+        A.aboard = inTrain(A.px, A.py, A);
+        A.ride = 0;
+        // The view out: the big two-window bay in the middle of whichever car you're in.
+        const c = clamp(Math.floor((A.px - T.x) / (CAR_L + CAR_GAP)), 0, CARS_N - 1);
+        A.view = c * (CAR_L + CAR_GAP) + 150;
+        Arcade.tone({ freq: 90, to: 260, dur: 2.2, type: 'sawtooth', vol: 0.025 });
+        if (A.aboard) say('Next stop', A.to.name, 2.4, '#f48fb1');
+        else say('The doors closed without you', `Next train in ${T_NEXT} s · the stairs take you back up`, 3, '#ff8a80');
+      }
+    } else if (T.st === 'leaving') {
+      T.v = Math.min(900, T.v + 170 * dt);
+      const dx = T.v * dt;
+      T.x += dx;
+      if (A.aboard) {
+        A.px += dx;
+        A.ride += dt;
+        if (A.ride >= T_VIEW && !A.load) A.load = { t: 0 };
+      } else if (T.x > PW + 60) {
+        // Gone. The next one's on its way.
+        Object.assign(T, { st: 'due', wait: T_NEXT, t: 0, x: STOP_X - FAR, v: 0, door: 0, dwell: 0, beat: 0 });
+        A.missed++;
+      }
+    }
+  }
+
+  function updateMetro(dt) {
+    const A = area;
+    A.t += dt;
+    if (A.load) {
+      A.load.t += dt;
+      A.tr.x += A.tr.v * dt;
+      A.px += A.tr.v * dt;
+      if (A.load.t >= T_LOAD) finishRide();
+      return;
+    }
+    stepTrain(A, dt);
+    A.rects = trainRects(A.tr);
+    if (A.aboard && A.tr.st === 'leaving') {
+      // On the way: look up and down the car out of the windows (3D), nothing else to do.
+      const c = controls(), turn = c.stick ? c.stick.x * c.stick.m : c.x;
+      A.look = clamp(A.look + turn * 1.4 * dt, -0.9, 0.9);
+      return;
+    }
+    // Stand clear of the closing doors (whoever's in the doorway was nudged to one side).
+    if (A.tr.st !== 'closing') areaWalk(A, dt, metroSolid);
+    A.noise = 0;
+    // The stairs at the back of the platform.
+    if (A.py > PH - 22 && Math.abs(A.px - PW / 2) < 44) leavePlatform();
+  }
+
+  // ---------- The subway, drawn ----------
+
+  const mmss = t => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  function metroStatus(A) {
+    const T = A.tr;
+    if (T.st === 'due') return A.missed ? `Next train in ${mmss(T.wait)}` : `Train in ${mmss(T.wait)}`;
+    if (T.st === 'coming') return 'Arriving…';
+    if (T.st === 'opening') return 'Doors opening';
+    if (T.st === 'open') return inTrain(A.px, A.py, A) ? `Doors closing in ${Math.ceil(T_BEAT - T.beat)} s` : `Doors open · leaves in ${mmss(T_DWELL - T.dwell)}`;
+    if (T.st === 'closing') return 'Doors closing';
+    return A.aboard ? 'On the way' : 'Departed';
+  }
+
+  // The buildings beside the open-air stretch: two rows, the same every ride in this place.
+  let metroCityCache = null;
+  function metroCity() {
+    if (metroCityCache) return metroCityCache;
+    const r = Gfx.rng(WD.seed + 77), out = [];
+    const cols = ['#90a4ae', '#a1887f', '#b0bec5', '#bcaaa4', '#c5cae9', '#ffe0b2', '#b2dfdb', '#d7ccc8', '#cfd8dc', '#f8bbd0'];
+    for (const [z0, h0, hr] of [[440, 50, 170], [650, 110, 300]]) {
+      for (let x = OPEN0 - 200; x < OPEN1 + 200;) {
+        const w = 60 + r() * 110, d = 80 + r() * 140, zz = z0 + r() * 50;
+        out.push({ x0: x, x1: x + w, z0: zz, z1: zz + d, h: h0 + r() * hr, col: cols[Math.floor(r() * cols.length)] });
+        x += w + 12 + r() * 40;
+      }
+    }
+    return (metroCityCache = out);
+  }
+  const skyNow = () => {
+    const dk = darkness(), kn = dk / 0.6, F0 = THEME.fogDay || [0.6, 0.76, 0.92], F1 = THEME.fogNight || [0.05, 0.07, 0.17];
+    return [F0[0] + (F1[0] - F0[0]) * kn, F0[1] + (F1[1] - F0[1]) * kn, F0[2] + (F1[2] - F0[2]) * kn];
+  };
+  const rgb = c => `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
+
+  // Classic view: the whole platform from above. The train's roof comes off when its doors are
+  // open or you're aboard, so you can see in.
+  function drawMetro() {
+    const A = area, T = A.tr, g = ctx;
+    if (A.aboard && T.st === 'leaving') return drawMetroRide2d();
+    const z = Math.min(W / (PW + 40), H / (PH + 40));
+    g.fillStyle = '#0b0d12';
+    g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-PW / 2, -PH / 2);
+    g.beginPath(); g.rect(0, 0, PW, PH + 30); g.clip();
+    // The track: ballast, sleepers and rails, darkening into the tunnel mouths at each end.
+    g.fillStyle = '#2b2825'; g.fillRect(0, 14, PW, EDGE - 14);
+    g.fillStyle = '#4e342e';
+    for (let x = 0; x < PW; x += 20) g.fillRect(x, 53, 6, 32);
+    g.fillStyle = '#9e9e9e'; g.fillRect(0, 60, PW, 3); g.fillRect(0, 75, PW, 3);
+    for (const [x0, x1] of [[0, 90], [PW, PW - 90]]) {
+      const lg = g.createLinearGradient(x0, 0, x1, 0);
+      lg.addColorStop(0, 'rgba(0,0,0,0.92)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = lg; g.fillRect(Math.min(x0, x1), 14, 90, EDGE - 14);
+    }
+    // The back wall with the station's name on it.
+    g.fillStyle = '#e8dcc4'; g.fillRect(0, 0, PW, 14);
+    g.fillStyle = LINE_COL; g.fillRect(0, 10, PW, 4);
+    Gfx.text(g, A.from.name.toUpperCase(), PW / 2, 6, { size: 9, stroke: null, color: '#37474f' });
+    // The platform: tiles, the yellow line, walls, pillars, benches and the stairs up.
+    g.fillStyle = '#b0bec5'; g.fillRect(0, EDGE, PW, PH - EDGE);
+    g.strokeStyle = 'rgba(0,0,0,0.07)'; g.lineWidth = 1;
+    for (let x = 0; x < PW; x += 50) { g.beginPath(); g.moveTo(x, EDGE); g.lineTo(x, PH); g.stroke(); }
+    for (let y = EDGE; y < PH; y += 50) { g.beginPath(); g.moveTo(0, y); g.lineTo(PW, y); g.stroke(); }
+    g.fillStyle = '#fdd835'; g.fillRect(14, EDGE, PW - 28, 8);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let x = 18; x < PW - 18; x += 8) g.fillRect(x, EDGE + 3, 2, 2);
+    g.fillStyle = '#e8dcc4';
+    for (const b of A.solids) if (b.wall) g.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
+    g.fillStyle = '#9e9e9e'; g.fillRect(PW / 2 - 44, PH - 14, 88, 44);
+    g.strokeStyle = 'rgba(0,0,0,0.25)';
+    for (let y = PH - 10; y < PH + 30; y += 6) { g.beginPath(); g.moveTo(PW / 2 - 44, y); g.lineTo(PW / 2 + 44, y); g.stroke(); }
+    Gfx.text(g, '⬆ EXIT', PW / 2, PH - 30, { size: 11, color: '#eceff1' });
+    for (const x of PILLARS) {
+      g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(x - 9, 293, 24, 24);
+      g.fillStyle = '#cfd8dc'; g.fillRect(x - 12, 290, 24, 24);
+      g.fillStyle = LINE_COL; g.fillRect(x - 12, 300, 24, 4);
+    }
+    for (const [a, b] of BENCHES) { g.fillStyle = '#8d6e63'; Gfx.roundRect(g, a, 374, b - a, 18, 4); g.fill(); g.fillStyle = '#6d4c41'; g.fillRect(a, 386, b - a, 6); }
+    if (trainHere(T)) drawTrain2d(A, T);
+    if (!(A.aboard && T.st === 'leaving')) {
+      drawPerson(A.px, A.py, A.a, '#7c4dff', '#ffe0bd', A.walk, false);
+      if (s.gun) drawGunInHand(A.px, A.py, A.a);
+    }
+    g.restore();
+  }
+
+  function drawTrain2d(A, T) {
+    const g = ctx, cut = T.door > 0.02 || inTrain(A.px, A.py, A), off = T.door * DOOR_W / 2;
+    const glass = (x, y, w, h) => { g.fillStyle = '#4fc3f7'; g.fillRect(x, y, w, h); g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x + 2, y, Math.min(6, w / 4), h); };
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(T.x + 4, 30, TRAIN_L, 90);
+    for (let c = 0; c < CARS_N; c++) {
+      const cx = carX(T, c);
+      if (c) { g.fillStyle = '#263238'; g.fillRect(cx - CAR_GAP, 47, CAR_GAP, 44); }
+      g.fillStyle = '#cfd8dc';
+      Gfx.roundRect(g, cx, 24, CAR_L, 90, c === CARS_N - 1 ? 12 : 4); g.fill();
+      if (cut) {
+        // Inside: floor, the blue seats, poles by the doors, and the windows in the walls.
+        g.fillStyle = '#90a4ae'; g.fillRect(cx + 4, 28, CAR_L - 8, 82);
+        g.fillStyle = '#3949ab';
+        g.fillRect(cx + 10, 28, CAR_L - 20, 14);
+        for (const [a, b] of SEATS_S) g.fillRect(cx + a, 98, b - a, 12);
+        g.fillStyle = '#283593';
+        for (let x = cx + 16; x < cx + CAR_L - 16; x += 14) g.fillRect(x, 30, 1.5, 10);
+        g.fillStyle = '#eceff1';
+        for (const d of DOOR_AT) { g.beginPath(); g.arc(cx + d, 69, 2.2, 0, TAU); g.fill(); }
+        for (const [a, b] of WIN_AT) { glass(cx + a, 24, b - a, 4); glass(cx + a, 110, b - a, 4); }
+        if (c) { g.fillStyle = '#90a4ae'; g.fillRect(cx - CAR_GAP - 4, 51, CAR_GAP + 8, 36); }
+      } else {
+        // The roof: air-con, a stripe in the line colour and the window bands down each side.
+        g.fillStyle = '#b0bec5'; g.fillRect(cx + 4, 30, CAR_L - 8, 78);
+        g.fillStyle = '#78909c'; Gfx.roundRect(g, cx + 90, 50, 120, 38, 6); g.fill();
+        g.fillStyle = '#90a4ae'; for (let k = 0; k < 4; k++) g.fillRect(cx + 100 + k * 28, 56, 18, 26);
+        for (const [a, b] of WIN_AT) { glass(cx + a, 25, b - a, 4); glass(cx + a, 109, b - a, 4); }
+      }
+      g.fillStyle = LINE_COL; g.fillRect(cx, 24, CAR_L, 1.5); g.fillRect(cx, 112.5, CAR_L, 1.5);
+      // The doors on the platform side: two leaves each, sliding apart.
+      for (const d of DOOR_AT) {
+        const dx = cx + d;
+        if (T.door > 0.3) { g.fillStyle = 'rgba(255,241,118,0.22)'; g.fillRect(dx - DOOR_W / 2, EDGE, DOOR_W, 18); }
+        g.fillStyle = '#37474f'; g.fillRect(dx - DOOR_W / 2 - 1, 110, DOOR_W + 2, 2);
+        g.fillStyle = '#eceff1';
+        g.fillRect(dx - DOOR_W / 2 - off, 112, DOOR_W / 2, 4);
+        g.fillRect(dx + off, 112, DOOR_W / 2, 4);
+        g.fillStyle = LINE_COL;
+        g.fillRect(dx - 1 - off, 112, 1, 4); g.fillRect(dx + off, 112, 1, 4);
+      }
+    }
+    // The driver's end: headlights and the destination board.
+    const fx = T.x + TRAIN_L;
+    g.fillStyle = '#263238'; g.fillRect(fx - 14, 30, 10, 78);
+    g.fillStyle = '#fff59d'; g.fillRect(fx - 3, 34, 3, 10); g.fillRect(fx - 3, 94, 3, 10);
+    g.fillStyle = '#ef5350'; g.fillRect(T.x, 34, 2, 8); g.fillRect(T.x, 96, 2, 8);
+    if (T.st === 'coming' || T.st === 'leaving') {
+      const lg = g.createLinearGradient(fx, 0, fx + 120, 0);
+      lg.addColorStop(0, 'rgba(255,245,157,0.35)'); lg.addColorStop(1, 'rgba(255,245,157,0)');
+      g.fillStyle = lg; g.fillRect(fx, 30, 120, 78);
+    }
+  }
+
+  // Classic view, on board: looking out of the side of the car. A simple pinhole camera at your
+  // eye, looking across the car at the window side, so the far things slide by slower.
+  function drawMetroRide2d() {
+    const A = area, T = A.tr, g = ctx, cx = T.x + A.view, F = 600, HZ = 250;
+    const sway = Math.sin(time * 9) * Math.min(1.6, T.v / 400);
+    const sxOf = (wx, d) => W / 2 + (wx - cx) * F / d;
+    const syOf = (h, d) => HZ + sway - (h - 18) * F / d;
+    const box = (x0, x1, h0, h1, d, col) => { const a = sxOf(x0, d), b = sxOf(x1, d); if (b < 0 || a > W) return; g.fillStyle = col; g.fillRect(a, syOf(h1, d), b - a, syOf(h0, d) - syOf(h1, d)); };
+    const groundQuad = (x0, x1, d0, d1, h, col) => {
+      g.fillStyle = col;
+      g.beginPath(); g.moveTo(sxOf(x0, d0), syOf(h, d0)); g.lineTo(sxOf(x1, d0), syOf(h, d0)); g.lineTo(sxOf(x1, d1), syOf(h, d1)); g.lineTo(sxOf(x0, d1), syOf(h, d1)); g.fill();
+    };
+    const dz = z => Math.max(4, z - 60);       // the camera stands at z = 60 in the car
+    const lo = cx - 1200, hi = cx + 1200;
+    // Outside, far to near.
+    const dk = darkness(), sky = skyNow();
+    const outdoors = cx > OPEN0 - 300 && cx < OPEN1 + 300;
+    g.fillStyle = outdoors ? rgb(sky) : '#07080b';
+    g.fillRect(0, 0, W, H);
+    if (outdoors) {
+      groundQuad(Math.max(lo, OPEN0), Math.min(hi, OPEN1), dz(EDGE + 14), 3000, -14, THEME.park);
+      groundQuad(Math.max(lo, OPEN0), Math.min(hi, OPEN1), dz(300), dz(380), -13.6, THEME.road);
+      const city = metroCity().filter(b => b.x1 > lo && b.x0 < hi).sort((a, b) => b.z0 - a.z0);
+      for (const b of city) {
+        const d = dz(b.z0);
+        box(b.x0, b.x1, -14, -14 + b.h, d, b.col);
+        g.fillStyle = dk > 0.25 ? 'rgba(255,233,168,0.85)' : 'rgba(120,150,180,0.55)';
+        for (let wy = -6; wy < -14 + b.h - 10; wy += 18) for (let wx = b.x0 + 8; wx < b.x1 - 10; wx += 16) {
+          const a = sxOf(wx, d), y0 = syOf(wy + 9, d);
+          if (a > -10 && a < W + 10) g.fillRect(a, y0, 8 * F / d, 9 * F / d);
+        }
+      }
+      if (dk > 0.25) { g.fillStyle = `rgba(10,14,40,${(dk - 0.25) * 0.9})`; g.fillRect(0, 0, W, H); }
+      for (let x = Math.floor(lo / 180) * 180; x < hi; x += 180) if (x > OPEN0 && x < OPEN1) { box(x, x + 2, -14, 20, dz(295), '#546e7a'); box(x - 4, x + 6, 18, 21, dz(295), dk > 0.25 ? '#fff59d' : '#cfd8dc'); }
+      for (let x = Math.floor(lo / 40) * 40; x < hi; x += 40) if (x > OPEN0 && x < OPEN1) box(x, x + 2, -14, -2, dz(150), '#795548');
+      box(Math.max(lo, OPEN0), Math.min(hi, OPEN1), -5, -4, dz(150), '#8d6e63');
+      for (let x = Math.floor(lo / 300) * 300; x < hi; x += 300) if (x > OPEN0 && x < OPEN1) box(x, x + 3, -12, 46, dz(EDGE + 6), '#455a64');
+    }
+    // The tunnels: dark walls and lamps going past (stretched into streaks at speed).
+    const streak = Math.min(60, T.v * 0.05);
+    for (const [a, b] of [[-3000, 0], [PW, OPEN0], [OPEN1, 9000]]) {
+      if (b < lo || a > hi) continue;
+      box(Math.max(a, lo), Math.min(b, hi), -16, HALL + 20, dz(EDGE), '#1c1f26');
+      for (let x = Math.ceil(Math.max(a, lo) / 110) * 110; x < Math.min(b, hi); x += 110) {
+        const sx = sxOf(x, dz(EDGE)), sy = syOf(32, dz(EDGE));
+        g.fillStyle = 'rgba(255,224,130,0.9)'; g.fillRect(sx - streak, sy, 16 * F / dz(EDGE) + streak, 3 * F / dz(EDGE));
+      }
+    }
+    // The platform you just left, across the way.
+    if (hi > 0 && lo < PW) {
+      box(0, PW, -1, HALL, dz(PH - 14), '#e8dcc4');
+      box(0, PW, 34, 38, dz(PH - 14), LINE_COL);
+      for (const sx of [250, 750]) { box(sx - 110, sx + 110, 40, 54, dz(PH - 14), '#263238'); const q = sxOf(sx, dz(PH - 14)); if (q > -200 && q < W + 200) Gfx.text(g, A.from.name, q, syOf(47, dz(PH - 14)), { size: 18, stroke: null, color: '#fff' }); }
+      groundQuad(Math.max(lo, 14), Math.min(hi, PW - 14), dz(EDGE), dz(PH - 14), 0, '#b0bec5');
+      groundQuad(Math.max(lo, 14), Math.min(hi, PW - 14), dz(EDGE), dz(EDGE + 8), 0.1, '#fdd835');
+      for (const [a, b] of BENCHES) box(a, b, 0, 8, dz(374), '#8d6e63');
+      for (const x of PILLARS) { box(x - 12, x + 12, 0, HALL, dz(290), '#cfd8dc'); box(x - 12, x + 12, 34, 38, dz(290), LINE_COL); }
+      box(Math.max(lo, 0), Math.min(hi, PW), -16, 0, dz(EDGE), '#9e9e9e');
+    }
+    // The car you're in: the wall with its windows cut out, the seats, the ceiling and its lights.
+    const D = 50, k = F / D;
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, W, H);
+    for (let c = 0; c < CARS_N; c++) {
+      const base = carX(T, c);
+      for (const [a, b] of WIN_AT) g.rect(sxOf(base + a, D), syOf(WIN1, D), (b - a) * k, (WIN1 - WIN0) * k);
+      for (const d of DOOR_AT) for (const s0 of [-DOOR_W / 2 + 3, 3]) g.rect(sxOf(base + d + s0, D), syOf(WIN1 - 1, D), 16 * k, (WIN1 - WIN0 - 2) * k);
+    }
+    g.fillStyle = '#dfe4e8';
+    g.fill('evenodd');
+    g.restore();
+    g.fillStyle = 'rgba(144,202,249,0.14)';
+    for (let c = 0; c < CARS_N; c++) for (const [a, b] of WIN_AT) g.fillRect(sxOf(carX(T, c) + a, D), syOf(WIN1, D), (b - a) * k, (WIN1 - WIN0) * k);
+    for (let c = 0; c < CARS_N; c++) {
+      const base = carX(T, c);
+      for (const d of DOOR_AT) {
+        // The doors: a darker frame and the line-colour edge where the two leaves meet.
+        const a = sxOf(base + d - DOOR_W / 2, D);
+        g.strokeStyle = '#90a4ae'; g.lineWidth = 4; g.strokeRect(a, syOf(WIN1 + 2, D), DOOR_W * k, (WIN1 + 2) * k);
+        g.fillStyle = LINE_COL; g.fillRect(sxOf(base + d, D) - 2, syOf(WIN1 + 2, D), 4, (WIN1 + 2) * k);
+      }
+      for (const [a, b] of SEATS_S) {
+        g.fillStyle = '#283593'; g.fillRect(sxOf(base + a, D), syOf(15, D), (b - a) * k, 7 * k);
+        g.fillStyle = '#3949ab'; g.fillRect(sxOf(base + a, 46), syOf(8, 46), (b - a) * F / 46, 3 * F / 46);
+      }
+    }
+    g.fillStyle = '#eceff1'; g.fillRect(0, 0, W, syOf(ROOF, D));
+    g.fillStyle = 'rgba(255,253,231,0.95)'; g.fillRect(0, syOf(ROOF, D) - 10, W, 6);
+    g.fillStyle = '#b0bec5'; g.fillRect(0, syOf(ROOF - 1.5, 33), W, 5);
+    g.fillStyle = '#78909c'; g.fillRect(0, syOf(0, 38), W, H);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, syOf(0, 38), W, 6);
+  }
+
+  // The platform and the ride in 3D. Built once (the same station layout everywhere; the city
+  // beside the line takes this place's colours), then the train is drawn where it is.
+  let metro3d = null;
+  function buildMetro3d() {
+    const B3 = GL3D.box, C = hex, st = [], cap = [], win = [], tr = [], roof = [], glass = [], leaf = [], leafGlass = [];
+    const X0 = -1600, X1 = OPEN1 + 1400, dark = C('#2a2d33'), tile = C('#e8dcc4'), line = C(LINE_COL), lamp = C('#ffe082');
+    // The track.
+    B3(st, X0, -16, 14, X1, -12, EDGE, C('#3a3632'), { skip: 'b' });
+    for (let x = X0; x < X1; x += 20) B3(st, x, -12.4, 53, x + 6, -11.6, 85, C('#5d4037'), { skip: 'b' });
+    for (const z of [61, 76]) B3(st, X0, -12, z, X1, -10.5, z + 2, C('#b0bec5'), { skip: 'b' });
+    // Walls either side of the track: tiles along the platform, bare concrete in the tunnels,
+    // a low wall and open air along the open stretch.
+    B3(st, 0, -16, 0, PW, HALL, 14, tile, { skip: 'b' });
+    B3(st, 0, -12, 13.8, PW, 6, 14.2, C('#455a64'), { skip: 'nb' });
+    B3(st, 0, 34, 13.8, PW, 38, 14.3, line, { skip: 'nb' });
+    for (const sx of [250, 750]) B3(st, sx - 110, 40, 13.8, sx + 110, 54, 14.8, C('#263238'), { skip: 'nb' });
+    for (const [a, col] of [[30, '#ff7043'], [400, '#26c6da'], [530, '#ffca28'], [890, '#7e57c2']]) B3(st, a, 10, 13.8, a + 70, 30, 14.5, C(col), { skip: 'nb' });
+    for (const [a, b] of [[X0, 0], [PW, OPEN0], [OPEN1, X1]]) {
+      B3(st, a, -16, 0, b, HALL + 20, 14, dark, { skip: 'b' });
+      B3(st, a, -16, EDGE, b, HALL + 20, EDGE + 14, dark, { skip: 'b' });
+      for (let x = Math.ceil(a / 110) * 110; x < b - 16; x += 110) {
+        B3(st, x, 30, 14, x + 16, 33, 14.6, lamp, { glow: true, skip: 'nb' });
+        B3(st, x, 30, EDGE - 0.6, x + 16, 33, EDGE, lamp, { glow: true, skip: 'sb' });
+      }
+    }
+    B3(st, OPEN0, -16, 0, OPEN1, 10, 14, C('#78909c'), { skip: 'b' });
+    for (const x of [0, PW, OPEN0, OPEN1]) B3(st, x - 14, 36, 0, x, HALL + 20, EDGE + (x === 0 || x === PW ? 0 : 14), C('#37474f'));
+    // The platform.
+    for (let x = 14; x < PW - 14; x += 50) for (let z = EDGE + 8; z < PH - 14; z += 50) {
+      const k = 0.95 + ((x * 7 + z * 3) % 5) * 0.012;
+      B3(st, x, -1, z, Math.min(PW - 14, x + 50), 0, Math.min(PH - 14, z + 50), mulCol(C('#b0bec5'), k), { skip: 'bnsew' });
+    }
+    B3(st, 14, -1, EDGE, PW - 14, 0.2, EDGE + 8, C('#fdd835'), { skip: 'b' });
+    B3(st, 14, -12, EDGE - 0.4, PW - 14, -1, EDGE, C('#9e9e9e'), { skip: 'bt' });
+    B3(st, 0, -1, EDGE, 14, HALL, PH, tile, { skip: 'b' });
+    B3(st, PW - 14, -1, EDGE, PW, HALL, PH, tile, { skip: 'b' });
+    B3(st, 0, -1, PH - 14, PW / 2 - 44, 12, PH, tile, { skip: 'b' });
+    B3(st, PW / 2 + 44, -1, PH - 14, PW, 12, PH, tile, { skip: 'b' });
+    for (let k = 0; k < 8; k++) B3(st, PW / 2 - 44, -1, PH - 14 + k * 8, PW / 2 + 44, k * 4 + 3, PH - 6 + k * 8, C('#9e9e9e'));
+    for (const x of PILLARS) { B3(st, x - 12, 0, 290, x + 12, HALL, 314, C('#cfd8dc'), { skip: 'b' }); B3(st, x - 12.4, 34, 289.6, x + 12.4, 38, 314.4, line, { skip: 'b' }); }
+    for (const [a, b] of BENCHES) { B3(st, a, 0, 374, b, 8, 392, C('#8d6e63')); B3(st, a, 8, 386, b, 16, 392, C('#6d4c41')); }
+    // Overhead (only drawn for the ride, so the chase camera can see in from above): the ceilings,
+    // the platform's far wall at full height with the station's name, and the lights.
+    B3(cap, 0, 12, PH - 14, PW / 2 - 44, HALL, PH, tile, { skip: 'b' });
+    B3(cap, PW / 2 + 44, 12, PH - 14, PW, HALL, PH, tile, { skip: 'b' });
+    B3(cap, PW / 2 - 44, 30, PH - 14, PW / 2 + 44, HALL, PH, tile, { skip: 'b' });
+    B3(cap, 0, 34, PH - 14.3, PW, 38, PH - 14, line, { skip: 'sb' });
+    for (const sx of [250, 750]) B3(cap, sx - 110, 40, PH - 14.8, sx + 110, 54, PH - 14, C('#263238'), { skip: 'sb' });
+    B3(cap, 0, HALL, 0, PW, HALL + 4, PH, C('#cfd8dc'));
+    for (let x = 40; x < PW - 40; x += 120) B3(cap, x, HALL - 1, 200, x + 70, HALL, 208, C('#fffde7'), { glow: true, skip: 't' });
+    for (const [a, b] of [[X0, 0], [PW, OPEN0], [OPEN1, X1]]) B3(cap, a, HALL + 20, 0, b, HALL + 24, EDGE + 14, dark);
+    // Beside the open stretch: grass, a fence, a road with street lights, and the city.
+    B3(st, OPEN0, -18, EDGE + 14, OPEN1, -14, 2400, C(THEME.park), { skip: 'b' });
+    B3(st, OPEN0, -18, EDGE, OPEN1, -14, EDGE + 14, C(THEME.park), { skip: 'b' });
+    for (let x = OPEN0; x < OPEN1; x += 40) B3(st, x, -14, 149, x + 2, -2, 151, C('#795548'));
+    B3(st, OPEN0, -5, 149.5, OPEN1, -4, 150.5, C('#8d6e63'));
+    for (let x = OPEN0; x < OPEN1; x += 300) { B3(st, x, -12, EDGE + 4, x + 3, 46, EDGE + 7, C('#455a64')); B3(st, x, 42, 50, x + 3, 45, EDGE + 7, C('#455a64')); }
+    B3(st, OPEN0, -14, 300, OPEN1, -13.6, 380, C(THEME.road), { skip: 'b' });
+    for (let x = OPEN0; x < OPEN1; x += 60) B3(st, x, -13.6, 339, x + 28, -13.4, 341, C(THEME.line), { skip: 'b' });
+    B3(st, OPEN0, -14, 380, OPEN1, -12.5, 410, C(THEME.walk), { skip: 'b' });
+    for (let x = OPEN0 + 60; x < OPEN1; x += 180) { B3(st, x, -14, 294, x + 2, 20, 296, C('#546e7a')); B3(win, x - 4, 18, 293, x + 6, 21, 299, lamp, { glow: true }); }
+    for (const b of metroCity()) {
+      B3(st, b.x0, -14, b.z0, b.x1, -14 + b.h, b.z1, C(b.col), { skip: 'b' });
+      for (let wy = -6; wy < -14 + b.h - 10; wy += 18) for (let wx = b.x0 + 8; wx < b.x1 - 10; wx += 16) B3(win, wx, wy, b.z0 - 0.5, wx + 8, wy + 9, b.z0, C('#ffe9a8'), { glow: true, skip: 'tbesw' });
+    }
+
+    // The train, three cars long, built from x = 0 (its back) and drawn at its position.
+    const body = C('#cfd8dc'), seat = C('#3949ab'), steel = C('#b0bec5');
+    for (let c = 0; c < CARS_N; c++) {
+      const cx = c * (CAR_L + CAR_GAP), first = c === 0, last = c === CARS_N - 1;
+      B3(tr, cx, -6, 24, cx + CAR_L, 0, 114, C('#546e7a'));
+      B3(tr, cx + 4, 0, 28, cx + CAR_L - 4, 0.2, 110, C('#90a4ae'), { skip: 'bnsew' });
+      B3(tr, cx + 20, -11, 34, cx + CAR_L - 20, -6, 104, C('#263238'));
+      for (const b of [cx + 40, cx + CAR_L - 40]) B3(tr, b - 24, -12, 52, b + 24, -7, 86, C('#1b1b1b'));
+      // Both long sides: panels below and above the windows, piers between them, door frames.
+      for (const [z0, z1, near] of [[110, 114, true], [24, 28, false]]) {
+        for (const [a, b] of [[0, 53], [97, 203], [247, CAR_L]]) {
+          B3(tr, cx + a, 0, z0, cx + b, WIN0, z1, body);
+          B3(tr, cx + a, WIN1, z0, cx + b, ROOF + 4, z1, body);
+          let pos = a;
+          for (const [wa, wb] of WIN_AT) if (wa >= a && wb <= b) { if (wa > pos) B3(tr, cx + pos, WIN0, z0, cx + wa, WIN1, z1, body); B3(glass, cx + wa, WIN0, (z0 + z1) / 2 - 0.3, cx + wb, WIN1, (z0 + z1) / 2 + 0.3, C('#90caf9')); pos = wb; }
+          if (b > pos) B3(tr, cx + pos, WIN0, z0, cx + b, WIN1, z1, body);
+        }
+        for (const d of DOOR_AT) {
+          B3(tr, cx + d - DOOR_W / 2, 23, z0, cx + d + DOOR_W / 2, ROOF + 4, z1, body);
+          if (!near) {
+            // The far side's doors stay shut (the platform's on the other side).
+            B3(tr, cx + d - DOOR_W / 2, 0, z0, cx + d + DOOR_W / 2, 12, z1, steel);
+            for (const sx of [-DOOR_W / 2, -3, 3, DOOR_W / 2 - 3]) B3(tr, cx + d + sx, 12, z0, cx + d + sx + 3, 23, z1, steel);
+            B3(glass, cx + d - DOOR_W / 2 + 3, 12, 25.7, cx + d - 3, 23, 26.3, C('#90caf9'));
+            B3(glass, cx + d + 3, 12, 25.7, cx + d + DOOR_W / 2 - 3, 23, 26.3, C('#90caf9'));
+          }
+        }
+        B3(tr, cx, 4, near ? 114 : 23.4, cx + CAR_L, 7, near ? 114.6 : 24, line, { skip: near ? 'n' : 's' });
+      }
+      // Ends: a gangway through to the next car, or the closed back and the driver's cab.
+      for (const [e0, e1, open] of [[cx, cx + 4, !first], [cx + CAR_L - 4, cx + CAR_L, !last]]) {
+        if (open) { B3(tr, e0, 0, 28, e1, ROOF + 4, 51, body); B3(tr, e0, 0, 87, e1, ROOF + 4, 110, body); B3(tr, e0, 24, 51, e1, ROOF + 4, 87, body); }
+        else B3(tr, e0, -6, 24, e1, ROOF + 4, 114, body);
+      }
+      if (!last) {
+        const gx = cx + CAR_L;
+        B3(tr, gx, 0, 47, gx + CAR_GAP, 26, 51, C('#263238')); B3(tr, gx, 0, 87, gx + CAR_GAP, 26, 91, C('#263238'));
+        B3(tr, gx, 24, 47, gx + CAR_GAP, 28, 91, C('#263238')); B3(tr, gx, -1, 51, gx + CAR_GAP, 0, 87, C('#546e7a'));
+      }
+      // Seats, poles and rails.
+      B3(tr, cx + 10, 0, 28, cx + CAR_L - 10, 8, 42, seat);
+      B3(tr, cx + 10, 8, 28, cx + CAR_L - 10, 16, 31, mulCol(seat, 0.8));
+      for (const [a, b] of SEATS_S) { B3(tr, cx + a, 0, 98, cx + b, 8, 110, seat); B3(tr, cx + a, 8, 107, cx + b, 14, 110, mulCol(seat, 0.8)); }
+      for (const d of DOOR_AT) B3(tr, cx + d - 0.8, 0, 68.2, cx + d + 0.8, ROOF, 69.8, steel);
+      for (const z of [45, 93]) B3(tr, cx + 10, ROOF - 2, z - 0.5, cx + CAR_L - 10, ROOF - 1.2, z + 0.5, steel);
+      // The roof (left off when you're looking in from above), with the ceiling lights under it.
+      B3(roof, cx, ROOF, 24, cx + CAR_L, ROOF + 4.5, 114, C('#b0bec5'));
+      B3(roof, cx + 90, ROOF + 4.5, 50, cx + 210, ROOF + 9, 88, C('#78909c'));
+      B3(roof, cx + 4, ROOF - 0.4, 28, cx + CAR_L - 4, ROOF, 110, C('#eceff1'), { skip: 't' });
+      B3(roof, cx + 20, ROOF - 0.8, 64, cx + CAR_L - 20, ROOF - 0.4, 74, C('#fffde7'), { glow: true, skip: 't' });
+    }
+    const TL = TRAIN_L;
+    B3(tr, TL - 14, 0, 28, TL - 12, ROOF, 110, C('#37474f'));
+    B3(tr, TL, -6, 26, TL + 8, ROOF + 2, 112, body);
+    B3(tr, TL + 8, 12, 34, TL + 8.6, 25, 104, C('#263238'), { skip: 'w' });
+    B3(tr, TL + 8, 26, 46, TL + 8.8, 29, 92, C('#ffab40'), { glow: true, skip: 'w' });
+    for (const z of [34, 94]) B3(tr, TL + 8, 3, z, TL + 8.6, 7, z + 10, C('#fffde7'), { glow: true, skip: 'w' });
+    for (const z of [32, 98]) B3(tr, -0.6, 4, z, 0, 8, z + 8, C('#ff1744'), { glow: true, skip: 'e' });
+    // One door leaf (22 wide): a frame round a window, drawn at each door, slid open or shut.
+    B3(leaf, 0, 0, 0, 22, 12, 2, body); B3(leaf, 0, 21, 0, 22, 23, 2, body);
+    B3(leaf, 0, 12, 0, 3, 21, 2, body); B3(leaf, 19, 12, 0, 22, 21, 2, body);
+    B3(leaf, 0, 4, 2, 22, 7, 2.3, line, { skip: 'n' });
+    B3(leafGlass, 3, 12, 0.7, 19, 21, 1.3, C('#90caf9'));
+    const m = a => G3.mesh(a);
+    return { st: m(st), cap: m(cap), win: m(win), tr: m(tr), roof: m(roof), glass: m(glass), leaf: m(leaf), leafGlass: m(leafGlass) };
+  }
+
+  function renderMetro3d(dt) {
+    const A = area, T = A.tr, gl = G3.gl;
+    if (!metro3d) metro3d = buildMetro3d();
+    const M = metro3d, ride = A.aboard && T.st === 'leaving';
+    let ex, ey, ez, lx, ly, lz, fov;
+    if (ride) {
+      // Standing in the aisle, looking out of the platform-side windows (A / D look along the car).
+      ex = T.x + A.view; ey = 19; ez = 58; fov = 0.95;
+      lx = ex + Math.sin(A.look) * 100; lz = ez + Math.cos(A.look) * 100; ly = 19.5;
+    } else {
+      if (!cam3i.ready) { cam3i.a = A.a; cam3i.ready = true; }
+      cam3i.a += angDiff(A.a, cam3i.a) * (1 - Math.exp(-5 * dt));
+      const ca = cam3i.a;
+      ex = clamp(A.px - Math.cos(ca) * 80, 18, PW - 18); ez = clamp(A.py - Math.sin(ca) * 80, 30, PH + 40); ey = 92;
+      lx = A.px + Math.cos(ca) * 40; lz = A.py + Math.sin(ca) * 40; ly = 6; fov = 1.15;
+    }
+    const yaw = Math.atan2(lx - ex, -(lz - ez)), pitch = Math.atan2(ly - ey, Math.hypot(lx - ex, lz - ez));
+    // Underground it's lamp-lit; along the open stretch the sky and the light follow the clock.
+    const k = clamp((ex - OPEN0 + 60) / 160, 0, 1) * clamp((OPEN1 - ex + 60) / 160, 0, 1), dk = darkness(), sky = skyNow(), deep = [0.03, 0.035, 0.05];
+    const fog = deep.map((v, i) => v + (sky[i] - v) * k);
+    const outLight = 1 - dk * 1.1 * k;
+    G3.begin(fov, 2, 3200, fog, k > 0 ? 500 : 1200, k > 0 ? 1600 : 3000, outLight);
+    G3.camera(ex, ey, ez, yaw, pitch);
+    M4.mul(PV, G3.proj, G3.view);
+    Object.assign(view3, { ex, ez, ca: Math.atan2(lz - ez, lx - ex), f: 1 / Math.tan(fov / 2) });
+    G3.bindTexture(null);
+    G3.draw(M.st);
+    if (ride) G3.draw(M.cap);
+    // Windows in the city: lit at night, glassy by day.
+    G3.tint(0.42, 0.56, 0.7, 0.85 * (1 - clamp(dk / 0.3, 0, 1)));
+    G3.draw(M.win);
+    G3.tint(0, 0, 0, 0);
+    gl.uniform1f(G3.u.light, 1);           // the train has its own lights
+    const leaves = [];
+    if (trainHere(T)) {
+      M4.trs(model, T.x, 0, 0, 0);
+      G3.draw(M.tr, model);
+      if (ride || !inTrain(A.px, A.py, A)) G3.draw(M.roof, model);
+      const off = T.door * DOOR_W / 2;
+      for (const dx of metroDoors(T)) for (const x of [dx - DOOR_W / 2 - off, dx + off]) leaves.push(x);
+      for (const x of leaves) { M4.trs(model, x, 0, 112.5, 0); G3.draw(M.leaf, model); }
+    }
+    if (!ride) drawPerson3d(A.px, A.py, A.a, '#7c4dff', '#ffe0bd', A.walk, false, 0);
+    // Glass last, see-through.
+    gl.enable(gl.BLEND);
+    gl.depthMask(false);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    G3.alpha(0.22);
+    if (trainHere(T)) {
+      M4.trs(model, T.x, 0, 0, 0);
+      G3.draw(M.glass, model);
+      for (const x of leaves) { M4.trs(model, x, 0, 112.5, 0); G3.draw(M.leafGlass, model); }
+    }
+    G3.alpha(1);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.uniform1f(G3.u.light, outLight);
+  }
+
+  // Names on the station signs, and a nudge toward the nearest open door.
+  function drawMetroLabels3d() {
+    const A = area, T = A.tr, ride = A.aboard && T.st === 'leaving';
+    for (const [sx, z] of ride ? [[250, PH - 15], [750, PH - 15]] : [[250, 15], [750, 15]]) {
+      const q = project(sx, 47, z);
+      if (q && q.x > -300 && q.x < W + 300) Gfx.text(ctx, A.from.name, q.x, q.y, { size: clamp(2600 / q.w, 9, 30), stroke: null, color: '#ffffff' });
+    }
+    if (!ride && T.st === 'open' && !inTrain(A.px, A.py, A)) {
+      const dx = metroDoors(T).sort((a, b) => Math.abs(a - A.px) - Math.abs(b - A.px))[0], q = project(dx, 30, 116);
+      if (q) Gfx.text(ctx, '⬆ Board', q.x, q.y - Math.sin(time * 5) * 3, { size: 15, color: '#fff59d' });
+    }
+  }
+
+  function drawMetroHud() {
+    const A = area, T = A.tr, ride = A.aboard && T.st === 'leaving';
+    if (A.load) return drawMetroLoading(A);
+    if (ride) {
+      Gfx.card(ctx, 12, 12, 300, 40);
+      Gfx.text(ctx, `🚇 Next stop: ${A.to.name}`, 24, 32, { size: 15, align: 'left', stroke: null, color: '#f8bbd0' });
+      if (view3d) Gfx.text(ctx, 'A / D to look along the car', W / 2, H - 24, { size: 12, color: '#cfd8dc', width: 3 });
+    } else {
+      Gfx.card(ctx, 12, 12, 280, 40);
+      Gfx.text(ctx, `🚇 ${A.from.name} · ${money(s.cash)}`, 24, 32, { size: 15, align: 'left', stroke: null, color: '#fff' });
+      // The departures board.
+      Gfx.card(ctx, W - 312, 12, 300, 56, { fill: 'rgba(12,14,20,0.88)' });
+      Gfx.text(ctx, `→ ${A.to.name}`, W - 298, 30, { size: 15, align: 'left', stroke: null, color: '#ffb74d' });
+      Gfx.text(ctx, metroStatus(A), W - 298, 52, { size: 13, align: 'left', stroke: null, color: T.st === 'open' && T.dwell > T_DWELL - 15 ? '#ff8a80' : '#fff3e0' });
+      const tip = T.st === 'open' || T.st === 'opening' ? (inTrain(A.px, A.py, A) ? 'On board: stay inside and the doors close' : 'Walk in through an open door to board')
+        : T.st === 'closing' ? 'Stand clear of the doors' : 'Wait behind the yellow line · the stairs (bottom) go back up, fare refunded';
+      Gfx.card(ctx, 12, H - 52, 460, 40);
+      Gfx.text(ctx, tip, 24, H - 32, { size: 13, align: 'left', stroke: null, color: '#cfd8dc' });
+      if (stars) Gfx.text(ctx, `🤫 ${'★'.repeat(stars)} · nobody saw you come down. A ride shakes most of it.`, W / 2, 86, { size: 14, color: '#80deea' });
+      drawStamina(H - 92);
+    }
+    if (banner) {
+      ctx.globalAlpha = clamp(banner.t / 0.4, 0, 1);
+      Gfx.text(ctx, banner.text, W / 2, H / 2 - 120, { size: 28, color: banner.color, width: 6 });
+      if (banner.sub) Gfx.text(ctx, banner.sub, W / 2, H / 2 - 90, { size: 14, width: 4 });
+      ctx.globalAlpha = 1;
+    }
+    // Fading to the loading screen as the ride ends.
+    if (ride && A.ride > T_VIEW - 0.5) { ctx.fillStyle = `rgba(8,9,16,${clamp((A.ride - (T_VIEW - 0.5)) / 0.5, 0, 1)})`; ctx.fillRect(0, 0, W, H); }
+  }
+
+  // Between stations: the line, where you are on it, and the station coming up.
+  function drawMetroLoading(A) {
+    const g = ctx, u = clamp(A.load.t / T_LOAD, 0, 1);
+    const bg = g.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0d1020'); bg.addColorStop(1, '#1c0d1a');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    Gfx.text(g, '🚇', W / 2, 120, { size: 54, stroke: null });
+    Gfx.text(g, 'NEXT STOP', W / 2, 186, { size: 14, stroke: null, color: '#f48fb1' });
+    Gfx.text(g, A.to.name, W / 2, 222, { size: 34, color: '#ffffff', width: 5 });
+    const x0 = 200, x1 = W - 200, y = 300;
+    g.fillStyle = LINE_COL; g.fillRect(x0, y - 4, x1 - x0, 8);
+    for (const [x, name] of [[x0, A.from.name], [x1, A.to.name]]) {
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 11, 0, TAU); g.fill();
+      g.fillStyle = LINE_COL; g.beginPath(); g.arc(x, y, 6, 0, TAU); g.fill();
+      Gfx.text(g, name, x, y + 32, { size: 13, stroke: null, color: '#cfd8dc' });
+    }
+    const tx = x0 + (x1 - x0) * (0.12 + 0.88 * u);
+    g.fillStyle = '#eceff1'; Gfx.roundRect(g, tx - 22, y - 10, 44, 20, 6); g.fill();
+    g.fillStyle = '#4fc3f7'; for (let k = 0; k < 3; k++) g.fillRect(tx - 16 + k * 12, y - 6, 8, 6);
+    Gfx.bar(g, W / 2 - 160, 400, 320, 8, u, '#f48fb1');
+    Gfx.text(g, A.wanted ? (Math.floor(A.wanted / 3) ? 'The police will be watching the next station' : 'Nobody followed you down') : 'Mind the gap', W / 2, 432, { size: 13, stroke: null, color: '#90a4ae' });
+    g.fillStyle = `rgba(8,9,16,${1 - clamp(A.load.t / 0.35, 0, 1)})`;
+    g.fillRect(0, 0, W, H);
   }
 
   // ---------- Pockets: consumables, buffs and the stats sheet ----------
@@ -6950,12 +7651,12 @@
   // The playtest bot (tools/getaway-playtest) drives the game through this too.
   if (location.hash === '#dev') window.__gc = {
     get s() { return s; }, player, doors, markers, cars, peds, stations, packages, ramps, allBlocks, drops, RACE, CARS, HEISTS, STORY, GUNS, PERKS, LOOT,
-    consts: { N, P, R, B, WORLD, BAG_SLOTS, IW, IH, METRO_FARE, HELI_BEAM, RACE_MEDALS },
+    consts: { N, P, R, B, WORLD, BAG_SLOTS, IW, IH, METRO_FARE, HELI_BEAM, RACE_MEDALS, METRO: { PW, PH, EDGE, T_DWELL, T_NEXT } },
     get area() { return area; }, get mission() { return mission; }, get stars() { return stars; }, get seen() { return seen; }, get heli() { return heli; },
     get lastSeen() { return lastSeen; }, get evadeT() { return evadeT; }, get bustT() { return bustT; }, set bustT(v) { bustT = v; }, get armored() { return armored; }, get time() { return time; },
     get inMarker() { return inMarker; }, get dayT() { return dayT; }, searchNeed, missionTarget, storyStep, progressList, progressPct, inBuilding, blockAt, markerOf, kaneDoor,
     step: dt => update(dt), setInput: v => { botIn = v; }, setGun: id => { s.gun = id; }, addStars, spawnTraffic,
-    enterNearest, exitCar, enterArea, buyCar, buyPerk, buyGun, sellBag, takeCar, rideMetro,
+    enterNearest, exitCar, enterArea, buyCar, buyPerk, buyGun, sellBag, takeCar, buyTicket, arriveMetro, metroDoors, inTrain, leavePlatform,
     officers, spikes, props, buffs, get carried() { return carried; }, get metroWait() { return metroWait; }, get unseenT() { return unseenT; }, metroBlock, metroFare,
     fixerPanel, startShady, makeShadyOffers, useItem, giveItem, invPanel, grabOrThrow, repLevel, spawnCop, makeCar,
     storyPanel, mobs, hurtMob, GANGS, TALE_LIST, startTale, startMini, boardPanel, bolts, telegraphs, makeBoss, BOSS_KIT, taleChapterDone, get storyReset() { return storyReset; }, bookPanel, bookHtml, gunPanel, pawnPanel, setDay: v => { dayT = v; }, startJob, get pub() { return pub; }, crowd,
