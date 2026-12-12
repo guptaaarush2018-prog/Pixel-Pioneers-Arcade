@@ -8,7 +8,12 @@
    whose colours are baked from face shading and the room's lamps; a disguised Mimic is baked with
    the same function at its own position every time it moves, so it looks exactly like the real
    thing. Seeker bots notice Mimics by "suspicion" that builds faster for moving props, props that
-   don't belong in the room, crooked props and props that just taunted. */
+   don't belong in the room, crooked props and props that just taunted.
+
+   Online (party.js): up to 10 players in a room, bots fill it to six. Each player moves their own
+   character and streams it; the host's browser runs the clock and the bots. A Seeker's own
+   browser decides whether its flash hit a Mimic (what it sees is what counts) and tells the room,
+   the same way Zap Arena's tags work. */
 (() => {
   const ID = 'mimic-mansion';
   const $ = id => document.getElementById(id);
@@ -654,15 +659,15 @@
   // ---------- Actors ----------
   let actors = [], me = null, state = 'menu', phase = 'hide', phaseT = 0, roundT = 0, feed = [], bubbles = [];
   let hintT = 0, flashes = 0, wrong = 0, tags = 0, taunts = 0, survived = 0, seekStartT = 0;
-  function makeActor(name, role, color, isBot) {
-    const a = { name, role, color, isBot, x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, ground: true, out: false, prop: null, lock: false, moving: 0,
+  function makeActor(name, role, color, isBot, id = -1, remote = false) {
+    const a = { name, role, color, isBot, id, remote, x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, yaw: 0, ground: true, out: false, prop: null, lock: false, moving: 0,
       battery: BAT_MAX, flashCd: 0, tauntCd: 8, tags: 0, taunts: 0, outAt: 0, path: [], ai: { t: 0, sus: new Map(), goal: null, room: null, heard: null, plan: null, look: 0 }, mesh: null };
     a.mesh = new THREE.Group();
     scene.add(a.mesh);
     a.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
     a.shadow.rotation.x = -PI / 2; scene.add(a.shadow);
     setForm(a);
-    if (isBot) { a.label = labelSprite(name, color); scene.add(a.label); }
+    if (isBot || remote) { a.label = labelSprite(name, color); scene.add(a.label); }
     return a;
   }
   // Swap an actor's mesh: Seeker, blob, or a baked prop.
@@ -719,10 +724,14 @@
     burst(a.x, a.y + 0.6, a.z, a.color, 22, 3.5, 0.6, 2);
     if (a === me) { sfx.morph(); addFeed(`You're a ${t.name.toLowerCase()} now`); }
   }
-  function taunt(a) {
-    if (a.out || a.role !== 'hide' || a.tauntCd > 0 || phase !== 'seek') return false;
+  function taunt(a, pick = -1) {
+    if (a.out || a.role !== 'hide' || phase !== 'seek') return false;
+    if (pick < 0 && a.tauntCd > 0) return false;
     a.tauntCd = 10; a.taunts++;
-    const text = TAUNTS[Math.floor(Math.random() * TAUNTS.length)];
+    const ti = pick >= 0 ? pick % TAUNTS.length : Math.floor(Math.random() * TAUNTS.length);
+    const text = TAUNTS[ti];
+    // Online, our own taunts and the host's bots' taunts go to the room.
+    if (net && pick < 0 && (a === me || (a.isBot && party.isHost))) party.send('taunt', { a: a.id, i: ti });
     const s = labelSprite(text, '#fff', 'rgba(255,255,255,.92)');
     s.scale.set(3.6, 0.8, 1);
     scene.add(s);
@@ -876,7 +885,9 @@
     // Mimics near a wrong flash may get nervous (bots).
     for (const h of aliveHiders()) if (h.isBot && Math.hypot(h.x - ox, h.z - oz) < 7 && Math.random() < diff.align * 0.25) h.ai.nervous = 1.5;
   }
-  function tag(s, h) {
+  function tag(s, h, heard = false) {
+    if (h.out) return;
+    if (net && !heard) party.send('tag', { s: s.id, h: h.id, t: Math.round(roundT * 10) / 10 });
     h.out = true; h.outAt = roundT;
     s.tags++;
     burst(h.x, h.y + 0.8, h.z, h.color, 40, 5, 0.9, 3);
@@ -887,7 +898,7 @@
     else if (h === me) { sfx.caught(); banner('Spotted!', `${s.name} flashed you`, 1800); }
     else sfx.found();
     addFeed(`${s === me ? 'You' : s.name} found ${h === me ? 'you' : h.name}${h.prop ? ` (${h.prop.name.toLowerCase()})` : ''}`);
-    if (!aliveHiders().length) endRound();
+    if (!aliveHiders().length && (!net || party.isHost)) endRound();
   }
 
   // ---------- Bots ----------
@@ -1103,7 +1114,7 @@
     const role = $('mm-role');
     if (me.role === 'hide') role.innerHTML = me.out ? '👻 Found!<i>Watching the Seekers</i>' : `🪑 Mimic${me.prop ? `: ${me.prop.name}` : ''}<i>${me.prop ? (me.lock ? 'Rotation locked' : 'Hold still to blend in') : 'Not disguised yet!'}</i>`;
     else role.innerHTML = `📸 Seeker<i>Battery</i><div class="mm-bat ${me.battery < 30 ? 'low' : ''}"><div style="width:${me.battery / BAT_MAX * 100}%"></div></div>`;
-    $('mm-roster').innerHTML = `<div><span>Mimics left</span><b>${aliveHiders().length}/${HIDERS}</b></div>` + actors.filter(a => a.role === 'hide').map(a => `<div class="${a.out ? 'out' : ''} ${a === me ? 'me' : ''}"><span><span style="color:${a.color}">●</span> ${esc(a === me ? 'You' : a.name)}</span><span>${a.out ? (a.prop ? a.prop.name : 'blob') : '?'}</span></div>`).join('');
+    $('mm-roster').innerHTML = `<div><span>Mimics left</span><b>${aliveHiders().length}/${hiders().length}</b></div>` + actors.filter(a => a.role === 'hide').map(a => `<div class="${a.out ? 'out' : ''} ${a === me ? 'me' : ''}"><span><span style="color:${a.color}">●</span> ${esc(a === me ? 'You' : a.name)}</span><span>${a.out ? (a.prop ? a.prop.name : 'blob') : '?'}</span></div>`).join('');
     $('mm-prompt').innerHTML = aimHint;
     $('mm-feed').innerHTML = feed.slice().reverse().map(f => `<div>${esc(f.text)}</div>`).join('');
     $('s-score').textContent = score().toLocaleString();
@@ -1153,6 +1164,7 @@
   }
   function endRound() {
     if (state !== 'play') return;
+    if (net) return netEndRound();
     state = 'over';
     if (document.pointerLockElement) document.exitPointerLock?.();
     hudEl.hidden = true;
@@ -1189,6 +1201,7 @@
   }
   function pause() {
     if (state !== 'play') return;
+    if (net) return netPause();
     state = 'paused';
     if (document.pointerLockElement) document.exitPointerLock?.();
     ui.show({
@@ -1207,6 +1220,8 @@
   }
   Arcade.onBlur(() => { if (state === 'play' && overlayEl.hidden) pause(); });
   function showMenu() {
+    if (party.on) party.leave(false);
+    net = null;
     state = 'menu';
     hudEl.hidden = true;
     $('mm-blind').hidden = true;
@@ -1221,6 +1236,7 @@
           <button type="button" data-role="seek" class="${prefs.role === 'seek' ? 'on' : ''}"><b>📸 Seeker</b><span>Count to 30, then flash suspicious furniture to find all four Mimics. Wrong flashes drain your battery.</span></button>
         </div>
         ${pick(DIFFS, prefs.diff, 'diff', 'Bots')}
+        ${party.html('Online prop hunt · 2 to 10 players, bots fill the gaps')}
         <p class="mm-tip">💡 ${TIPS[Math.floor(Math.random() * TIPS.length)]}</p>`,
       button: 'Start round',
       onAction: startRound,
@@ -1228,6 +1244,202 @@
         p.querySelector('h2')?.remove();
         p.querySelectorAll('[data-role]').forEach(b => b.addEventListener('click', () => { prefs.role = b.dataset.role; savePrefs(); showMenu(); }));
         p.querySelectorAll('[data-diff]').forEach(b => b.addEventListener('click', () => { prefs.diff = +b.dataset.diff; savePrefs(); showMenu(); }));
+        party.wire(p);
+      },
+    });
+  }
+
+  // ---------- Online (party.js) ----------
+  // net: { id, spark, sendT, worldT }   actors carry id = roster slot (bots 100+)
+  let net = null;
+  const party = Party.create({
+    ui, title: 'Mimic Mansion', max: 10, min: 2,
+    bots: n => Math.max(0, 6 - n),
+    botNames: NAMES,
+    startData: roster => {
+      // Seekers: 2 (3 from nine players up). Humans get a fair share of the Seeker seats.
+      const total = roster.length, nSeek = total >= 9 ? 3 : 2;
+      const humans = roster.filter(r => !r.bot).sort(() => Math.random() - 0.5), bots = roster.filter(r => r.bot);
+      const humanSeek = Math.max(1, Math.min(humans.length - 1 || 1, Math.round(humans.length * nSeek / total)));
+      const seek = [...humans.slice(0, humanSeek), ...bots.slice(0, Math.max(0, nSeek - humanSeek))].map(r => r.slot);
+      return { seek, diff: prefs.diff };
+    },
+    onStart: m => startOnline(m),
+    onState: (slot, st) => {
+      const a = net && actors.find(x => x.id === slot && x.remote);
+      if (!a || !st) return;
+      a.tx = +st.x || 0; a.ty = +st.y || 0; a.tz = +st.z || 0; a.tyaw = +st.r || 0; a.moving = +st.m || 0;
+      if (a.role === 'seek') a.battery = +st.b || 0;
+      const t = st.p ? TYPES[st.p] : null;
+      if (a.role === 'hide' && t !== a.prop && (t || !st.p)) { if (t) morph(a, t); }
+      if (a.tx != null && a.x === 0 && a.z === 0) { a.x = a.tx; a.y = a.ty; a.z = a.tz; }
+    },
+    onWorld: w => { if (net && !party.isHost && w?.id === net.id) applyWorld(w); },
+    onEvent: (from, type, d) => {
+      if (!net || state !== 'play' || !d) return;
+      const byId = id => actors.find(a => a.id === id);
+      if (type === 'tag') {
+        const sk = byId(d.s), h = byId(d.h);
+        if (sk && h && h.role === 'hide' && sk.role === 'seek') { tag(sk, h, true); if (typeof d.t === 'number') h.outAt = d.t; }
+      } else if (type === 'taunt') {
+        const a = byId(d.a);
+        if (a) taunt(a, d.i | 0);
+      }
+    },
+    onLeft: slot => {
+      const a = net && actors.find(x => x.id === slot && x.remote);
+      if (!a) return;
+      addFeed(`${a.name} left`);
+      a.out = true; a.left = true; a.mesh.visible = false; a.shadow.visible = false; if (a.label) a.label.visible = false;
+      if (party.isHost && state === 'play') {
+        if (!aliveHiders().length || !seekers().some(s => !s.left)) endRound();
+      }
+    },
+    onHost: () => {
+      // The old host left mid-round: take over the clock and the bots from where they are.
+      if (!net) return;
+      for (const a of actors) {
+        if (!a.isBot || a.out) continue;
+        a.path = [];
+        a.x = a.tx ?? a.x; a.z = a.tz ?? a.z;
+        if (a.role === 'hide') a.ai.plan = { room: roomAt(a.x, a.z)?.id || 'foyer', type: a.prop || Object.values(TYPES)[0], x: a.x, z: a.z, yaw: a.yaw, arrived: phase === 'seek' };
+      }
+      if (state === 'play' && (!aliveHiders().length || !seekers().some(s => !s.left))) endRound();
+    },
+    onEnd: res => {
+      netFlags(res);
+      if (state === 'play') state = 'over';
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      hudEl.hidden = true; $('mm-blind').hidden = true;
+      $('s-score').textContent = '0';
+    },
+    onRoom: () => { state = 'menu'; hudEl.hidden = true; $('mm-blind').hidden = true; clearActors(); },
+    onExit: () => { net = null; showMenu(); },
+  });
+
+  function startOnline(m) {
+    diff = DIFFS[m.data?.diff ?? 1] || DIFFS[1];
+    clearActors();
+    const seek = new Set(m.data?.seek || []);
+    let hi = 0, si = 0;
+    net = { id: m.id, spark: 0, sawSpark: 0, sendT: 0, worldT: 0 };
+    for (const r of m.roster.slice(0, 10)) {
+      const role = seek.has(r.slot) ? 'seek' : 'hide';
+      const color = role === 'hide' ? HIDER_COLORS[hi++ % HIDER_COLORS.length] : SEEKER_COLORS[si++ % SEEKER_COLORS.length];
+      const mine = r.slot === m.me;
+      const a = makeActor(mine ? 'You' : r.name, role, color, !!r.bot, r.slot, !r.bot && !mine);
+      actors.push(a);
+      if (mine) me = a;
+    }
+    if (!me) { me = actors.find(a => !a.isBot) || actors[0]; }
+    let ki = 0;
+    actors.forEach((a, i) => {
+      if (a.role === 'seek') { a.x = -2.4 + (i % 3) * 2.4; a.z = -15.5; a.yaw = 0; }
+      else { const k = ki++; a.x = -4 + (k % 5) * 2; a.z = -6 - Math.floor(k / 5) * 1.5; a.yaw = 0; }
+      a.tx = a.x; a.ty = a.y; a.tz = a.z; a.tyaw = a.yaw;
+    });
+    camYaw = 0; camPitch = 0.3;
+    phase = 'hide'; phaseT = HIDE_T; roundT = 0; hintT = 0;
+    flashes = wrong = tags = taunts = 0; survived = 0;
+    $('mm-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
+    state = 'play';
+    hudEl.hidden = false;
+    ui.hide();
+    $('s-role').textContent = me.role === 'hide' ? 'Mimic' : 'Seeker';
+    banner(me.role === 'hide' ? 'You are a Mimic!' : 'You are a Seeker!', me.role === 'hide' ? 'Hide! Aim at furniture and press E · click to look around' : 'Count to 30… then find them all · click to look around', 2600);
+    if (!touchUsed) { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); }
+  }
+
+  // Someone else's character: run on toward their last reported spot.
+  function follow(a, dt) {
+    if (a.tx == null) return;
+    const k = 1 - Math.exp(-12 * dt);
+    a.x += (a.tx - a.x) * k; a.y += (a.ty - a.y) * k; a.z += (a.tz - a.z) * k;
+    a.yaw += angDiff(a.tyaw, a.yaw) * k;
+  }
+
+  const r2 = v => Math.round(v * 100) / 100;
+  function netSend(dt) {
+    net.sendT -= dt;
+    if (net.sendT <= 0 && me && !me.out) {
+      net.sendT = 1 / 12;
+      party.state({ x: r2(me.x), y: r2(me.y), z: r2(me.z), r: r2(me.yaw), m: r2(me.moving), p: me.prop?.id || '', b: Math.round(me.battery) });
+    }
+    if (!party.isHost) return;
+    net.worldT -= dt;
+    if (net.worldT > 0) return;
+    net.worldT = 1 / 10;
+    party.world({
+      id: net.id, ph: phase, t: r2(phaseT), rt: r2(roundT), sp: net.spark,
+      b: actors.filter(a => a.isBot).map(a => [a.id, r2(a.x), r2(a.y), r2(a.z), r2(a.yaw), a.prop?.id || '', a.out ? 1 : 0, r2(a.moving)]),
+    });
+  }
+
+  function applyWorld(w) {
+    if (state !== 'play') return;
+    if (w.ph === 'seek' && phase === 'hide') {
+      phase = 'seek';
+      sfx.go();
+      banner('Ready or not!', me.role === 'seek' ? 'Find the Mimics' : 'Here they come. Hold still!', 1800);
+      for (const h of hiders()) if (!h.isBot) h.tauntCd = 0;
+    }
+    if (Math.abs(phaseT - w.t) > 0.4) phaseT = w.t;
+    roundT = w.rt;
+    if (w.sp > net.sawSpark) {
+      net.sawSpark = w.sp;
+      for (const h of aliveHiders()) burst(h.x, h.y + (h.prop ? h.prop.h : 0.8) + 0.3, h.z, '#ffe66b', 24, 2.6, 1.1, -0.5);
+      sfx.sparkle();
+      if (phaseT > HINT_T - 1) addFeed('Mimics sparkle every 15 seconds now!');
+    }
+    for (const [id, x, y, z, yaw, p, out, mv] of w.b || []) {
+      const a = actors.find(o => o.id === id);
+      if (!a || a.out) continue;
+      a.tx = x; a.ty = y; a.tz = z; a.tyaw = yaw; a.moving = mv;
+      if (a.role === 'hide' && p && TYPES[p] && a.prop !== TYPES[p]) morph(a, TYPES[p]);
+    }
+  }
+
+  // Host: the round is over for everyone.
+  function netEndRound() {
+    state = 'over';
+    const hidersWin = aliveHiders().length > 0;
+    const won = me.role === 'hide' ? !me.out : !hidersWin;
+    if (won) sfx.win(); else sfx.lose();
+    party.end(netResults(hidersWin));
+  }
+  function netResults(hidersWin) {
+    const rows = [
+      ...hiders().map(a => ({ a, text: `Mimic · ${a.prop ? a.prop.name : 'blob'} · ${a.left ? 'left' : a.out ? `found at ${fmt(a.outAt - HIDE_T)}` : 'survived!'}`, win: hidersWin && !a.out, k: a.out ? a.outAt : 1e6 })),
+      ...seekers().map(a => ({ a, text: `Seeker · ${a.tags} found`, win: !hidersWin, k: a.tags * 1000 })),
+    ].sort((x, y) => y.win - x.win || y.k - x.k);
+    return {
+      title: hidersWin ? 'The Mimics got away! 🪑' : 'Seekers found them all! 📸',
+      rows: rows.map(r => ({ name: r.a.isBot ? `${r.a.name} (bot)` : r.a === me ? (Arcade.profile().name || 'You') : r.a.name, text: r.text, win: r.win })),
+    };
+  }
+  // Everyone sees the results; flag our own wins.
+  function netFlags(res) {
+    if (!me) return;
+    if (me.role === 'hide' && !me.out) { Arcade.flag('mimic-mansion-survive'); if (taunts >= 5) Arcade.flag('mimic-mansion-taunt'); }
+    if (me.role === 'seek' && !aliveHiders().length) { Arcade.flag('mimic-mansion-seek'); if (wrong === 0 && tags > 0) Arcade.flag('mimic-mansion-sharp'); }
+    Arcade.countPlay();
+  }
+
+  // Online there's no pausing the round; the panel only frees the mouse.
+  function netPause() {
+    if (!overlayEl.hidden) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    ui.show({
+      title: 'Round still going!',
+      html: `<p>${me.role === 'hide' ? 'Mimic' : 'Seeker'} · ${fmt(phaseT)} left in this phase</p>
+        <div class="row" style="align-items:center;margin:8px 0"><span style="flex:1;text-align:left;font-size:13px">Mouse speed</span>
+        <button class="btn secondary" type="button" data-sens="-0.1">−</button><b data-sensv style="width:48px">${prefs.sens.toFixed(1)}</b><button class="btn secondary" type="button" data-sens="0.1">+</button></div>
+        <div class="menu"><button class="btn secondary" type="button" data-quit>Leave room</button></div>`,
+      button: 'Back to the round',
+      onAction: () => { ui.hide(); if (!touchUsed) { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); } },
+      onRender: p => {
+        p.querySelectorAll('[data-sens]').forEach(b => b.addEventListener('click', () => { prefs.sens = clamp(Math.round((prefs.sens + +b.dataset.sens) * 10) / 10, 0.3, 3); savePrefs(); p.querySelector('[data-sensv]').textContent = prefs.sens.toFixed(1); }));
+        p.querySelector('[data-quit]').addEventListener('click', () => party.leave());
       },
     });
   }
@@ -1235,7 +1447,8 @@
   // ---------- Update ----------
   function update(dt) {
     phaseT -= dt; roundT += dt;
-    if (phase === 'hide') {
+    if (net && !party.isHost) phaseT = Math.max(0, phaseT);
+    else if (phase === 'hide') {
       const before = Math.ceil(phaseT + dt);
       if (Math.ceil(phaseT) !== before && phaseT <= 5 && phaseT > 0) sfx.tick();
       if (phaseT <= 0) {
@@ -1249,6 +1462,7 @@
         hintT -= dt;
         if (hintT <= 0) {
           hintT = 15;
+          if (net) net.spark++;
           for (const h of aliveHiders()) {
             burst(h.x, h.y + (h.prop ? h.prop.h : 0.8) + 0.3, h.z, '#ffe66b', 24, 2.6, 1.1, -0.5);
             // Bot Seekers that see the sparkle get much more suspicious; ones close by go and look.
@@ -1282,9 +1496,11 @@
       if (me.role === 'seek') { me.battery = Math.min(BAT_MAX, me.battery + BAT_REGEN * dt); me.flashCd = Math.max(0, me.flashCd - dt); }
       me.tauntCd = Math.max(0, me.tauntCd - dt);
     }
-    // Bots.
+    // Bots (online, only the host runs them; everyone else eases them toward the host's copy).
     for (const a of actors) {
-      if (!a.isBot || a.out) continue;
+      if (a.out) continue;
+      if (a.remote || (net && a.isBot && !party.isHost)) { follow(a, dt); continue; }
+      if (!a.isBot) continue;
       if (a.role === 'hide') { a.tauntCd = Math.max(0, a.tauntCd - dt); botHide(a, dt); }
       else { a.battery = Math.min(BAT_MAX, a.battery + BAT_REGEN * dt); if (phase === 'hide') moveActor(a, 0, 0, 0, dt, false); else botSeek(a, dt); }
     }
@@ -1295,6 +1511,7 @@
       if (b.t <= 0 || b.a.out) { scene.remove(b.s); bubbles.splice(bubbles.indexOf(b), 1); }
     }
     music(dt);
+    if (net) netSend(dt);
   }
   function drawActors(t) {
     for (const a of actors) {
@@ -1338,8 +1555,9 @@
   }
   $('best').textContent = Arcade.getBest(ID).toLocaleString();
   showMenu();
+  party.autoJoin();
   requestAnimationFrame(frame);
 
   // For automated checks (tools/smoke3d).
-  window.__mm = { get state() { return state; }, get phase() { return phase; }, get phaseT() { return phaseT; }, set phaseT(v) { phaseT = v; }, get actors() { return actors; }, get me() { return me; }, props, ROOMS, TYPES, walls, startRound, endRound, act, morph, taunt, flash, castRay, findPath, score, setRole: r => { prefs.role = r; }, setDiff: d => { prefs.diff = d; }, aimAt: (x, y, z) => { camYaw = Math.atan2(x - (me?.x || 0), z - (me?.z || 0)); }, get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; } };
+  window.__mm = { party, get net() { return net; }, get state() { return state; }, get phase() { return phase; }, get phaseT() { return phaseT; }, set phaseT(v) { phaseT = v; }, get actors() { return actors; }, get me() { return me; }, props, ROOMS, TYPES, walls, startRound, endRound, act, morph, taunt, flash, castRay, findPath, score, setRole: r => { prefs.role = r; }, setDiff: d => { prefs.diff = d; }, aimAt: (x, y, z) => { camYaw = Math.atan2(x - (me?.x || 0), z - (me?.z || 0)); }, get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; } };
 })();

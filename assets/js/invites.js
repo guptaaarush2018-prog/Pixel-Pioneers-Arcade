@@ -9,10 +9,15 @@ const Invites = (() => {
   const root = location.pathname.includes('/games/') ? '../../' : '';
   const esc = Online.escape;
 
-  // Every game you can play live: real-time matches, and online score duels (versus.js tags).
-  const games = () => CATALOG.filter(g => !g.url && (g.relay || g.online === 'duel'));
-  const tagOf = g => g.relay || 'v' + g.id.replace(/-/g, '').slice(0, 10);
-  const go = (game, room) => { location.href = `${root}games/${game}/index.html?join=${room}`; };
+  // Every game you can play live: real-time matches, online rooms (party.js: the 4 letters become
+  // the room code, ?party=CODE) and online score duels (versus.js tags).
+  const rooms = g => g.online === 'party' || g.rooms;
+  const games = () => CATALOG.filter(g => !g.url && (g.relay || g.online === 'duel' || rooms(g)));
+  const tagOf = g => (rooms(g) ? 'party' : g.relay || 'v' + g.id.replace(/-/g, '').slice(0, 10));
+  const go = (game, room) => {
+    const g = CATALOG.find(x => x.id === game);
+    location.href = g && rooms(g) ? `${root}games/${game}/index.html?party=${room.split('-').pop().toUpperCase()}` : `${root}games/${game}/index.html?join=${room}`;
+  };
 
   async function send(friendId, gameId) {
     const g = CATALOG.find(x => x.id === gameId);

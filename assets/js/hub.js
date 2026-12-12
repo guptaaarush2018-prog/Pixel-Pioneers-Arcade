@@ -4,7 +4,7 @@ const gameUrl = g => g.url || `games/${g.id}/index.html`;
 const thumbUrl = g => g.thumb || `games/${g.id}/thumb.svg`;
 const linkAttrs = g => (g.url ? ' target="_blank" rel="noopener"' : '');
 let playing = {};
-const BADGES = { ghost: 'Online ghosts', live: 'Online multiplayer', duel: 'Online duels' };
+const BADGES = { ghost: 'Online ghosts', live: 'Online multiplayer', party: 'Online rooms', duel: 'Online duels' };
 const badgeOn = g => (g.online === 'ghost' ? Online.enabled : g.url || !!window.ARCADE_CONFIG?.relayUrl);
 
 const grid = document.getElementById('games');

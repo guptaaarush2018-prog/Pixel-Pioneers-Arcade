@@ -8,7 +8,11 @@
    The park is one heightfield (every ramp is part of the same smooth function). On the ground the
    car follows the surface; when the surface curves away faster than the car it leaves the ground
    and becomes a free body with a quaternion and air-control spin rates. On landing, the car's up
-   vector against the ground normal decides clean landing or crash. */
+   vector against the ground normal decides clean landing or crash.
+
+   Jam rooms (party.js): up to 8 players ride the same park at once for a 3-minute jam. Each
+   machine runs its own car and streams it; the others appear as live cars with name tags and
+   a live scoreboard. Rings and crates are each player's own. Highest score wins. */
 (() => {
   const ID = 'ramp-riot';
   const $ = id => document.getElementById(id);
@@ -400,7 +404,10 @@
   let carDef = CARS[save.car] || CARS[0], carModel = null;
   function buildCar() {
     if (carModel) scene.remove(carModel.root, carModel.shadow);
-    const d = carDef, root = new THREE.Group(), body = new THREE.Group();
+    carModel = makeCarModel(carDef);
+  }
+  function makeCarModel(d) {
+    const root = new THREE.Group(), body = new THREE.Group();
     root.add(body);
     const paint = lambert(d.color), dark = lambert('#24242c'), metal = lambert('#c9cdd6'), cage = lambert('#2a2d36');
     const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); parent.add(m); return m; };
@@ -441,7 +448,7 @@
     const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff8a3c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     flame.position.set(0, wr + 0.4, -2.1); flame.scale.setScalar(0); body.add(flame);
     scene.add(root);
-    carModel = { root, body, wheels, shadow, flame };
+    return { root, body, wheels, shadow, flame };
   }
   // Basis on the ground: up = surface normal, forward = heading projected onto the surface.
   function groundQuat(x, z, yaw, out) {
@@ -748,7 +755,7 @@
     $('rr-spd').textContent = sp;
     $('rr-alt').textContent = car.ground ? (combo.mult > 1 ? `combo x${combo.mult} ${'●'.repeat(Math.max(0, Math.ceil(COMBO_GAP - (clockT - combo.lastLand))))}` : 'on the ground') : `${Math.max(0, car.y - H(car.x, car.z)).toFixed(1)} m up`;
     $('rr-nitro').style.width = car.nitro + '%';
-    const key = [score, mode, Math.ceil(timeLeft), Object.keys(save.done).length, stats.rings, stats.crates].join('#');
+    const key = [score, mode, Math.ceil(timeLeft), Object.keys(save.done).length, stats.rings, stats.crates, jam ? jamKey() : ''].join('#');
     if (key === lastHud) return;
     lastHud = key;
     $('rr-score').textContent = mode === 'jam' ? score.toLocaleString() : `${stats.rings} rings · ${stats.crates} crates`;
@@ -756,6 +763,7 @@
     $('rr-clock').textContent = mode === 'jam' ? `${fmt(timeLeft)} left · ${stats.rings}/12 rings` : 'T: back to the top · R: reset';
     $('s-score').textContent = mode === 'jam' ? score.toLocaleString() : '-';
     $('s-time').textContent = mode === 'jam' ? fmt(timeLeft) : '∞';
+    if (jam) { $('rr-ch').innerHTML = jamBoard(); return; }
     $('rr-ch').innerHTML = `<div style="opacity:1"><b>Challenges ${Object.keys(save.done).length}/${CHALLENGES.length}</b></div>` + CHALLENGES.filter(c => stats.doneNow?.has(c.id)).concat(CHALLENGES.filter(c => !save.done[c.id]).slice(0, 3)).map(c => `<div class="${save.done[c.id] ? 'fresh' : ''}">${save.done[c.id] ? '✔' : '○'} ${c.text}</div>`).join('');
   }
 
@@ -878,6 +886,7 @@
   }
   function endRun() {
     if (state !== 'play') return;
+    if (jam) return jamOver();
     state = 'over';
     hudEl.hidden = true;
     engineHum(0, false);
@@ -904,6 +913,7 @@
   }
   function pause() {
     if (state !== 'play') return;
+    if (jam) return jamPause();
     state = 'paused';
     engineHum(0, false);
     ui.show({
@@ -917,6 +927,8 @@
   Arcade.onBlur(() => { if (state === 'play' && overlayEl.hidden) pause(); });
   const carSvg = c => `<svg viewBox="0 0 120 54" aria-hidden="true"><ellipse cx="60" cy="50" rx="44" ry="4" fill="rgba(0,0,0,.25)"/>${c.id === 'rocket' ? `<rect x="24" y="26" width="72" height="12" rx="5" fill="${c.color}"/><circle cx="58" cy="22" r="8" fill="${c.color}"/><rect x="18" y="20" width="12" height="4" fill="${c.color}"/><circle cx="36" cy="40" r="7" fill="#24242c"/><circle cx="84" cy="40" r="7" fill="#24242c"/><circle cx="16" cy="32" r="5" fill="#ffb347"/>` : c.id === 'monster' ? `<rect x="26" y="12" width="68" height="16" rx="4" fill="${c.color}"/><rect x="40" y="2" width="30" height="12" rx="3" fill="${c.color}"/><circle cx="34" cy="36" r="14" fill="#24242c"/><circle cx="86" cy="36" r="14" fill="#24242c"/><circle cx="34" cy="36" r="5" fill="#c9cdd6"/><circle cx="86" cy="36" r="5" fill="#c9cdd6"/>` : `<rect x="26" y="22" width="68" height="12" rx="4" fill="${c.color}"/><path d="M40 22 L48 6 H74 L82 22" fill="none" stroke="#2a2d36" stroke-width="3"/><circle cx="60" cy="16" r="6" fill="#fff"/><circle cx="36" cy="38" r="10" fill="#24242c"/><circle cx="84" cy="38" r="10" fill="#24242c"/>`}</svg>`;
   function showMenu() {
+    if (party.on) party.leave(false);
+    jamClear();
     state = 'menu';
     hudEl.hidden = true;
     engineHum(0, false);
@@ -931,13 +943,15 @@
         <p class="rr-label">Challenges ${done}/${CHALLENGES.length}</p>
         <div class="rr-list">${CHALLENGES.map(c => `<div class="${save.done[c.id] ? 'done' : ''}">${save.done[c.id] ? '✔' : '○'} ${c.text}</div>`).join('')}</div>
         <p class="rr-sub" style="margin:0 0 8px">In the air: <b>W/S</b> flip · <b>A/D</b> spin · <b>Q/E</b> barrel roll. Land on your wheels to score; land again within 3 s to build the combo.</p>
-        <div class="rr-modes"><button class="btn secondary" type="button" data-free>Free ride</button></div>`,
+        <div class="rr-modes"><button class="btn secondary" type="button" data-free>Free ride</button></div>
+        ${party.html('Jam rooms · up to 8 riders in the park at once, best 3-minute score wins')}`,
       button: 'Jam session (3:00)',
       onAction: () => startRun('jam'),
       onRender: p => {
         p.querySelector('h2')?.remove();
         p.querySelectorAll('[data-car]').forEach(b => b.addEventListener('click', () => { save.car = +b.dataset.car; persist(); showMenu(); }));
         p.querySelector('[data-free]').addEventListener('click', () => startRun('free'));
+        party.wire(p);
       },
     });
   }
@@ -957,12 +971,14 @@
       while (acc >= STEP && n < 14) { stepCar(STEP); acc -= STEP; n++; }
       if (n === 14) acc = 0;
       updateWorld(dt);
+      if (jam) jamTick(dt);
       if (mode === 'jam') { timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; endRun(); } }
       music(dt);
       engineHum(Math.hypot(car.v.x, car.v.z), state === 'play');
       updateHud(dt);
     }
     if (state === 'play' || state === 'over' || state === 'paused') drawCar(dt);
+    if (jam) jamDraw(dt);
     for (const g of crowds) g.userData.crowd.position.y = Math.max(0, Math.sin(clockT * 6 + g.position.x)) * 0.2;
     for (const f of flags) f.rotation.y = Math.sin(clockT * 4 + f.position.z) * 0.4;
     if (state !== 'paused') updateParticles(dt);
@@ -970,11 +986,159 @@
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
+  // ---------- Jam rooms (party.js) ----------
+  // jam: { id, riders: Map slot -> { name, k, model, tag, x.., q, s, fin }, sendT, mine, ended }
+  let jam = null;
+  const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  const TAG_COLORS = ['#4fc3ff', '#ff5a5f', '#7ed957', '#c77dff', '#ff7ae0', '#2ee6c8', '#ffb02e', '#f4f4f4'];
+  const party = Party.create({
+    ui, title: 'Ramp Riot', max: 8, min: 2,
+    onStart: m => jamStart(m),
+    onState: (slot, st) => {
+      const r = jam?.riders.get(slot);
+      if (!r || !st) return;
+      if ((st.k | 0) !== r.k || !r.model) jamModel(r, st.k | 0);
+      r.tx = +st.x || 0; r.ty = +st.y || 0; r.tz = +st.z || 0;
+      if (Array.isArray(st.q) && st.q.length === 4) r.tq.set(+st.q[0] || 0, +st.q[1] || 0, +st.q[2] || 0, +st.q[3] || 1).normalize();
+      r.s = Math.max(0, st.s | 0); r.n = !!st.n;
+      r.vx = +st.vx || 0; r.vy = +st.vy || 0; r.vz = +st.vz || 0; r.at = performance.now();
+      if (!r.seen) { r.seen = true; r.model.root.position.set(r.tx, r.ty, r.tz); r.model.root.quaternion.copy(r.tq); }
+    },
+    onEvent: (from, type, d) => {
+      const r = jam?.riders.get(from);
+      if (!r || !d) return;
+      if (type === 'fin') { r.fin = true; r.s = Math.max(0, d.s | 0); if (party.isHost) jamCheck(); }
+    },
+    onLeft: slot => {
+      const r = jam?.riders.get(slot);
+      if (!r) return;
+      r.left = true; if (r.model) { scene.remove(r.model.root, r.model.shadow); r.model = null; }
+      toast(`${r.name} left`);
+      if (party.isHost) jamCheck();
+    },
+    onHost: () => jamCheck(),
+    onEnd: () => {
+      if (jam) jam.over = true;
+      state = 'over'; hudEl.hidden = true; engineHum(0, false);
+      Arcade.countPlay();
+      Arcade.flag('online-match');
+    },
+    onRoom: () => { jamClear(); state = 'menu'; if (carModel) { scene.remove(carModel.root, carModel.shadow); carModel = null; } },
+    onExit: () => showMenu(),
+  });
+
+  function jamModel(r, k) {
+    if (r.model) scene.remove(r.model.root, r.model.shadow);
+    r.k = k;
+    r.model = makeCarModel(CARS[k] || CARS[0]);
+    const tag = canvasTex(256, 64, (g, w, h) => {
+      g.font = 'bold 30px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(r.name, w / 2, h / 2);
+      g.fillStyle = r.color; g.fillText(r.name, w / 2, h / 2);
+    });
+    r.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tag, transparent: true, depthWrite: false }));
+    r.tag.scale.set(5, 1.25, 1);
+    r.model.root.add(r.tag);
+    r.tag.position.set(0, 4.2, 0);
+  }
+
+  function jamClear() {
+    if (!jam) return;
+    for (const r of jam.riders.values()) if (r.model) scene.remove(r.model.root, r.model.shadow);
+    jam = null;
+  }
+
+  function jamStart(m) {
+    jamClear();
+    jam = { id: m.id, riders: new Map(), sendT: 0, mine: -1, ended: false, over: false, names: new Map() };
+    m.roster.forEach((r, i) => {
+      if (r.slot === m.me || r.bot) return;
+      jam.riders.set(r.slot, { name: r.name, color: TAG_COLORS[i % TAG_COLORS.length], k: -1, model: null, tq: new THREE.Quaternion(), s: 0, fin: false, left: false });
+    });
+    startRun('jam');
+    // Spread the riders along the top deck so nobody spawns inside anyone.
+    const idx = m.roster.findIndex(r => r.slot === m.me);
+    const x = (idx - (m.roster.length - 1) / 2) * 4;
+    placeCar(x, 78, PI);
+    car.lastSafe = { x, z: 78, yaw: PI };
+    call('JAM ROOM!', `${m.roster.length} riders · 3 minutes · best score wins`, 2200);
+  }
+
+  const q3 = v => Math.round(v * 1000) / 1000;
+  function jamTick(dt) {
+    jam.sendT -= dt;
+    if (jam.sendT > 0 || jam.mine >= 0) return;
+    jam.sendT = 1 / 12;
+    party.state({ x: q3(car.x), y: q3(car.y), z: q3(car.z), q: [q3(car.vq.x), q3(car.vq.y), q3(car.vq.z), q3(car.vq.w)], k: save.car | 0, s: score, n: car.nitroOn ? 1 : 0, vx: q3(car.v.x), vy: q3(car.v.y), vz: q3(car.v.z) });
+  }
+
+  function jamDraw(dt) {
+    const k = 1 - Math.exp(-12 * dt);
+    for (const r of jam.riders.values()) {
+      if (!r.model || r.tx == null) continue;
+      const root = r.model.root;
+      // Run on from the last update at its speed (up to a quarter second), then ease there.
+      const age = Math.min(0.25, (performance.now() - (r.at || 0)) / 1000);
+      const tx = r.tx + (r.vx || 0) * age, tz = r.tz + (r.vz || 0) * age, ty = Math.max(H(tx, tz), r.ty + (r.vy || 0) * age);
+      root.position.x += (tx - root.position.x) * k; root.position.y += (ty - root.position.y) * k; root.position.z += (tz - root.position.z) * k;
+      root.quaternion.slerp(r.tq, k);
+      const g = H(root.position.x, root.position.z), air = clamp((root.position.y - g) / 14, 0, 0.85);
+      r.model.shadow.position.set(root.position.x, g + 0.08, root.position.z);
+      r.model.shadow.material.opacity = 1 - air;
+      r.model.flame.scale.setScalar(r.n ? 1.6 : 0);
+    }
+  }
+
+  const jamRows = () => [{ name: 'You', s: score, me: true }, ...[...jam.riders.values()].filter(r => !r.left).map(r => ({ name: r.name, s: r.s }))].sort((a, b) => b.s - a.s);
+  const jamKey = () => jamRows().map(r => r.s).join(',');
+  function jamBoard() {
+    return `<div style="opacity:1"><b>Jam room</b></div>` + jamRows().map((r, i) => `<div class="${r.me ? 'fresh' : ''}">${i + 1}. ${esc(r.name)} · ${r.s.toLocaleString()}</div>`).join('');
+  }
+
+  // Our 3 minutes are up: send the score, wait for the room.
+  function jamOver() {
+    state = 'over';
+    engineHum(0, false);
+    jam.mine = score;
+    party.send('fin', { s: score });
+    sfx.end();
+    if (score >= 20000) complete('score20');
+    hudEl.hidden = true;
+    if (!jam.over) ui.show({ title: `Time! ${score.toLocaleString()} points`, html: '<p>Waiting for the other riders…</p><div class="menu"><button class="btn secondary" type="button" data-leave-jam>Leave room</button></div>', button: null, onRender: p => p.querySelector('[data-leave-jam]').addEventListener('click', () => party.leave()) });
+    if (party.isHost) jamCheck();
+  }
+
+  // Host: everyone's 3 minutes are up (or 20 s after ours)? Rank the scores.
+  function jamCheck() {
+    if (!jam || jam.ended || !party.isHost || jam.mine < 0) return;
+    const others = [...jam.riders.values()].filter(r => !r.left);
+    jam.doneAt ||= performance.now();
+    if (!others.every(r => r.fin) && performance.now() - jam.doneAt < 20000) return setTimeout(jamCheck, 1000);
+    jam.ended = true;
+    const rows = [{ name: Arcade.profile().name, s: jam.mine }, ...[...jam.riders.values()].map(r => ({ name: r.name, s: r.s, left: r.left }))].sort((a, b) => b.s - a.s);
+    party.end({
+      title: `${rows[0].name} wins the jam! 🔥`,
+      rows: rows.map((r, i) => ({ name: r.name, text: `${r.s.toLocaleString()} pts${r.left ? ' · left' : ''}`, win: i === 0 })),
+    });
+  }
+
+  function jamPause() {
+    if (!overlayEl.hidden) return;
+    ui.show({
+      title: 'The jam is still going!',
+      html: `<p>${score.toLocaleString()} points · ${fmt(timeLeft)} left</p><div class="menu"><button class="btn secondary" type="button" data-leave-jam>Leave room</button></div>`,
+      button: 'Back to the park',
+      onAction: () => ui.hide(),
+      onRender: p => p.querySelector('[data-leave-jam]').addEventListener('click', () => party.leave()),
+    });
+  }
+
   $('best').textContent = Arcade.getBest(ID).toLocaleString();
   resetCrates();
   showMenu();
+  party.autoJoin();
   requestAnimationFrame(frame);
 
   // For automated checks (tools/smoke3d).
-  window.__rr = { get state() { return state; }, car, get score() { return score; }, get stats() { return stats; }, get combo() { return combo; }, H, startRun, endRun, placeCar, describe, CHALLENGES, save, rings, get timeLeft() { return timeLeft; }, set timeLeft(v) { timeLeft = v; } };
+  window.__rr = { party, get jam() { return jam; }, get state() { return state; }, car, get score() { return score; }, get stats() { return stats; }, get combo() { return combo; }, H, startRun, endRun, placeCar, describe, CHALLENGES, save, rings, get timeLeft() { return timeLeft; }, set timeLeft(v) { timeLeft = v; } };
 })();

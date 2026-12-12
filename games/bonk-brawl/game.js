@@ -1,7 +1,11 @@
 /* Bonk Brawl: four round brawlers on a floating arena that shrinks as the round goes on. Shove
    your rivals off the edge: a dash (Space) hits far harder than a bump, but leaves you open while
    it recharges. Last one standing wins the round; first to three rounds wins the match. Against
-   three bots, or two players on one keyboard (plus two bots). */
+   three bots, two players on one keyboard (plus two bots), or online in a party room of up to 8.
+
+   Online (party.js): the host's browser runs the whole fight, bots included, and streams it 20
+   times a second; every other player sends their stick and a dash counter, and predicts only
+   their own brawler so it moves the moment they press a key, easing toward the host's copy. */
 (() => {
   const ID = 'bonk-brawl';
   const W = 960, H = 540, TAU = Math.PI * 2;
@@ -23,6 +27,8 @@
   const LOOKS = [
     { name: 'You', color: '#4fc3ff' }, { name: 'Bruiser', color: '#ff5a5f' }, { name: 'Wobble', color: '#ffb02e' }, { name: 'Zip', color: '#7ed957' },
   ];
+  // Online seats, in roster order.
+  const NET_COLORS = ['#4fc3ff', '#ff5a5f', '#ffb02e', '#7ed957', '#c77dff', '#ff7ae0', '#f4f4f4', '#2ee6c8'];
   const POWERS = [
     { id: 'heavy', label: 'Heavy', color: '#8d94a1', t: 8 },
     { id: 'spring', label: 'Spring', color: '#ff7ae0', t: 8 },
@@ -31,22 +37,23 @@
 
   let mode = 'bots', level = Arcade.load('bonk:level', 1), fighters = [], arenaR = R0, roundT = 0, state = 'menu', time = 0, wins = [0, 0, 0, 0], kos = 0, round = 0, banner = null, powers = [], powerT = 6, lastHit = null;
 
-  function makeFighter(i, human) {
-    const look = mode === 'two' && i === 1 ? { name: 'Player 2', color: '#ff5a5f' } : i === 0 && mode === 'two' ? { name: 'Player 1', color: '#4fc3ff' } : LOOKS[i];
-    const a = -Math.PI / 2 + i * TAU / 4 + Math.PI / 4;
-    return { i, name: look.name, color: look.color, human, x: CX + Math.cos(a) * 140, y: CY + Math.sin(a) * 140, vx: 0, vy: 0, r: 22, out: false, fall: 0, dashT: 0, cd: 0, face: a + Math.PI, power: null, powerT: 0, squash: 0, blink: R(0, 5), ai: human ? null : { t: 0, target: null, err: [0, 0] }, lastHit: null };
+  function makeFighter(i, human, look = null, n = 4) {
+    look ||= mode === 'two' && i === 1 ? { name: 'Player 2', color: '#ff5a5f' } : i === 0 && mode === 'two' ? { name: 'Player 1', color: '#4fc3ff' } : LOOKS[i];
+    const a = -Math.PI / 2 + i * TAU / n + Math.PI / 4, ring = n > 4 ? 160 : 140;
+    return { i, name: look.name, color: look.color, human, slot: look.slot ?? -1, x: CX + Math.cos(a) * ring, y: CY + Math.sin(a) * ring, vx: 0, vy: 0, r: 22, out: false, fall: 0, dashT: 0, cd: 0, face: a + Math.PI, power: null, powerT: 0, squash: 0, blink: R(0, 5), ai: human ? null : { t: 0, target: null, err: [0, 0] }, lastHit: null };
   }
 
   // ---------- Round flow ----------
 
   function startMatch(m) {
     mode = m;
+    net = null;
     wins = [0, 0, 0, 0]; kos = 0; round = 0;
     nextRound();
   }
   function nextRound() {
     round++;
-    fighters = [0, 1, 2, 3].map(i => makeFighter(i, i === 0 || (mode === 'two' && i === 1)));
+    fighters = mode === 'online' ? netFighters() : [0, 1, 2, 3].map(i => makeFighter(i, i === 0 || (mode === 'two' && i === 1)));
     arenaR = R0; roundT = 0; powers = []; powerT = 6; fx.clear();
     state = 'countdown';
     countT = 2.2;
@@ -60,17 +67,22 @@
     state = 'roundover';
     if (winner) {
       wins[winner.i]++;
-      banner = { text: `${winner.name} ${winner.i === 0 && mode !== 'two' ? 'win' : 'wins'} the round!`, t: 2.5, color: winner.color };
+      banner = { text: `${winner.name} ${winner.i === 0 && mode === 'bots' ? 'win' : 'wins'} the round!`, t: 2.5, color: winner.color };
       if (winner.i === 0 && mode === 'bots') Arcade.tone({ freq: 523, to: 1046, dur: 0.3, type: 'triangle', vol: 0.05 });
     } else banner = { text: 'Nobody left!', t: 2.5, color: '#fff' };
     updateHud();
-    const champ = [0, 1, 2, 3].find(i => wins[i] >= ROUNDS);
-    setTimeout(() => (champ !== undefined ? endMatch(champ) : nextRound()), 2200);
+    const champ = wins.findIndex(w => w >= ROUNDS);
+    const matchId = net?.id;
+    setTimeout(() => {
+      if (mode === 'online' && (!net || net.id !== matchId || !net.party.isHost)) return;
+      if (mode === 'online' && state !== 'roundover') return;
+      champ >= 0 ? endMatch(champ) : nextRound();
+    }, 2200);
   }
 
   function endMatch(champ) {
     state = 'over';
-    const me = fighters[0];
+    if (mode === 'online') return netEndMatch(champ);
     if (mode === 'two') {
       Arcade.countPlay();
       ui.show({
@@ -135,6 +147,7 @@
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     fx.burst(Math.round(4 + hard * 10), () => ({ x: mx, y: my, vx: R(-160, 160), vy: R(-160, 160), life: R(0.25, 0.5), size: R(2, 4), color: '#fff3b0', shape: 'spark', drag: 3 }));
     if (hard > 0.6) { floats.add('BONK!', mx, my - 20, { color: '#ffd23f', size: 18 + hard * 6 }); shake.add(0.25 * hard); }
+    if (mode === 'online') netFx(['b', Math.round(mx), Math.round(my), Math.round(hard * 100) / 100]);
     Arcade.tone({ freq: 180 + hard * 120, to: 90, dur: 0.12, type: 'square', vol: 0.02 + hard * 0.03 });
   }
 
@@ -142,8 +155,9 @@
     f.out = true; f.fall = 0;
     fx.burst(20, () => ({ x: f.x, y: f.y, vx: R(-120, 120), vy: R(-120, 120), life: R(0.4, 0.8), size: R(3, 6), color: f.color, drag: 2, shape: 'square' }));
     const by = f.lastHit && time - f.lastHit.t < 3 ? f.lastHit.by : null;
-    if (by && by.i === 0 && mode === 'bots') { kos++; floats.add('Knockout! +100', f.x, f.y - 30, { color: '#ffd23f', size: 16 }); Arcade.flag('bonk-brawl-ko'); }
-    if (f.i === 0 && mode === 'bots') shake.add(0.4);
+    if (mode === 'online' && by && !f.gone) { by.kos = (by.kos || 0) + 1; netFx(['k', by.i, f.i]); }
+    if (by && by.i === myIdx() && (mode === 'bots' || mode === 'online')) { kos++; floats.add('Knockout! +100', f.x, f.y - 30, { color: '#ffd23f', size: 16 }); Arcade.flag('bonk-brawl-ko'); }
+    if (f.i === myIdx() && mode !== 'two') shake.add(0.4);
     Arcade.tone({ freq: 500, to: 80, dur: 0.6, type: 'sine', vol: 0.05 });
     const alive = fighters.filter(x => !x.out);
     if (alive.length <= 1) endRound(alive[0] || null);
@@ -189,8 +203,20 @@
   // ---------- Update ----------
 
   const keys = new Set();
+  function localInput() {
+    const k = c => keys.has(c);
+    return { mx: (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0), my: (k('KeyS') || k('ArrowDown') ? 1 : 0) - (k('KeyW') || k('ArrowUp') ? 1 : 0), dash: dashPressed[0] };
+  }
   function inputFor(f) {
     if (f.ai) return botInput(f, 0);
+    if (mode === 'online') {
+      if (f.i === myIdx()) return localInput();
+      const inp = net.inputs.get(f.slot);
+      if (!inp) return { mx: 0, my: 0, dash: false };
+      const d = inp.d > (inp.used ?? inp.d0 ?? 0);
+      inp.used = inp.d;
+      return { mx: inp.mx, my: inp.my, dash: d };
+    }
     const p2 = mode === 'two' && f.i === 1;
     const k = c => keys.has(c);
     if (p2) return { mx: (k('ArrowRight') ? 1 : 0) - (k('ArrowLeft') ? 1 : 0), my: (k('ArrowDown') ? 1 : 0) - (k('ArrowUp') ? 1 : 0), dash: dashPressed[1] };
@@ -200,6 +226,7 @@
   const dashPressed = [false, false];
 
   function update(dt) {
+    if (mode === 'online' && !net.party.isHost) return guestUpdate(dt);
     time += dt;
     if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
     if (state === 'countdown') { countT -= dt; if (countT <= 0) { state = 'play'; banner = { text: 'BONK!', t: 0.8, color: '#ffd23f' }; Arcade.tone({ freq: 880, dur: 0.2, type: 'square', vol: 0.05 }); } }
@@ -207,7 +234,7 @@
       roundT += dt;
       if (roundT > 8) arenaR = Math.max(RMIN, arenaR - SHRINK * dt / 6);
       powerT -= dt;
-      if (powerT <= 0 && powers.length < 2) { powerT = 7 + R(0, 4); const a = R(0, TAU), d = R(0, arenaR * 0.6); powers.push({ ...POWERS[Math.floor(Math.random() * POWERS.length)], x: CX + Math.cos(a) * d, y: CY + Math.sin(a) * d, bob: 0 }); }
+      if (powerT <= 0 && powers.length < (fighters.length > 5 ? 3 : 2)) { powerT = 7 + R(0, 4); const a = R(0, TAU), d = R(0, arenaR * 0.6); powers.push({ ...POWERS[Math.floor(Math.random() * POWERS.length)], x: CX + Math.cos(a) * d, y: CY + Math.sin(a) * d, bob: 0 }); }
     }
     for (const f of fighters) {
       if (f.out) { f.fall += dt; continue; }
@@ -226,13 +253,14 @@
       f.dashT = Math.max(0, f.dashT - dt); f.cd = Math.max(0, f.cd - dt);
       f.squash *= Math.exp(-8 * dt);
       if (f.power) { f.powerT -= dt; if (f.powerT <= 0) f.power = null; }
-      for (const p of powers) if (!p.taken && Math.hypot(p.x - f.x, p.y - f.y) < f.r + 12) { p.taken = true; f.power = p.id; f.powerT = p.t; floats.add(p.label, f.x, f.y - 30, { color: p.color, size: 14 }); Arcade.tone({ freq: 700, to: 1100, dur: 0.12, type: 'triangle', vol: 0.04 }); }
+      for (const p of powers) if (!p.taken && Math.hypot(p.x - f.x, p.y - f.y) < f.r + 12) { p.taken = true; f.power = p.id; f.powerT = p.t; floats.add(p.label, f.x, f.y - 30, { color: p.color, size: 14 }); Arcade.tone({ freq: 700, to: 1100, dur: 0.12, type: 'triangle', vol: 0.04 }); if (mode === 'online') netFx(['p', f.i, POWERS.indexOf(POWERS.find(q => q.id === p.id))]); }
       if (state === 'play' && Math.hypot(f.x - CX, f.y - CY) > arenaR + 4) knockOut(f);
     }
     powers = powers.filter(p => !p.taken);
     dashPressed[0] = dashPressed[1] = false;
     for (let i = 0; i < fighters.length; i++) for (let j = i + 1; j < fighters.length; j++) if (!fighters[i].out && !fighters[j].out) collide(fighters[i], fighters[j]);
     fx.update(dt); floats.update(dt); shake.update(dt);
+    if (mode === 'online') hostSend(dt);
   }
 
   // ---------- Input ----------
@@ -241,19 +269,186 @@
     keys.add(e.code);
     if (state !== 'play' && state !== 'countdown') return;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.code)) e.preventDefault();
-    if (!e.repeat && (e.code === 'Space' || (mode !== 'two' && (e.code === 'KeyJ' || e.code === 'KeyK')))) dashPressed[0] = true;
+    if (!e.repeat && (e.code === 'Space' || (mode !== 'two' && (e.code === 'KeyJ' || e.code === 'KeyK')))) { dashPressed[0] = true; if (net) net.dashes++; }
     if (!e.repeat && mode === 'two' && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Slash' || e.code === 'KeyL')) dashPressed[1] = true;
     if (e.code === 'KeyP' || e.code === 'Escape') pause();
   });
   addEventListener('keyup', e => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
   function pause() {
-    if (state === 'paused' || (typeof Versus !== 'undefined' && Versus.active())) return;
+    if (state === 'paused' || mode === 'online') return;
     const was = state;
     state = 'paused';
     ui.show({ title: 'Paused', html: '<div class="menu"><button class="btn secondary" type="button" data-menu>Quit to menu</button></div>', button: 'Resume', onAction: () => { state = was; ui.hide(); }, onRender: p => p.querySelector('[data-menu]').addEventListener('click', showMenu) });
   }
   Arcade.onBlur(() => { if (state === 'play' || state === 'countdown') pause(); });
+
+  // ---------- Online (party.js) ----------
+
+  // net: { party, id, inputs: Map slot -> { mx, my, d }, dashes, sendT, fx, lagT }
+  let net = null;
+  const myIdx = () => (mode === 'online' && net ? net.me : 0);
+  const party = Party.create({
+    ui, title: 'Bonk Brawl', max: 8, min: 2,
+    bots: n => Math.max(0, 4 - n),
+    botNames: ['Bruiser', 'Wobble', 'Zip', 'Chonk', 'Boing', 'Rumble'],
+    onStart: m => startOnline(m),
+    onState: (slot, s) => {
+      if (!net || !s) return;
+      const old = net.inputs.get(slot);
+      net.inputs.set(slot, { mx: clamp(+s.mx || 0, -1, 1), my: clamp(+s.my || 0, -1, 1), d: s.d | 0, used: old ? old.used : s.d | 0 });
+    },
+    onWorld: w => { if (net && !party.isHost && w?.id === net.id) applyWorld(w); },
+    onLeft: slot => {
+      if (!net) return;
+      net.gone.add(slot);
+      const f = fighters.find(x => x.slot === slot && x.human);
+      if (f) { f.gone = true; f.name += ' (left)'; if (party.isHost && !f.out && state === 'play') knockOut(f); else if (!f.out) { f.out = true; f.fall = 0; } }
+    },
+    onHost: () => {
+      // The old host left mid-match: run the fight from the last snapshot.
+      if (!net) return;
+      for (const f of fighters) { if (!f.human) f.ai = { t: 0, target: null, err: [0, 0] }; f.x = f.tx ?? f.x; f.y = f.ty ?? f.y; }
+      if (state === 'roundover' || state === 'over') setTimeout(() => { if (net && party.isHost) { const c = wins.findIndex(w => w >= ROUNDS); c >= 0 ? endMatch(c) : nextRound(); } }, 1500);
+    },
+    onEnd: () => { Arcade.countPlay(); updateHud(); },
+    onRoom: () => { state = 'menu'; },
+    onExit: err => { net = null; mode = 'bots'; state = 'menu'; fighters = [0, 1, 2, 3].map(i => makeFighter(i, i === 0)); ui.show(intro()); updateHud(); },
+  });
+
+  function netFighters() {
+    const roster = net.roster;
+    return roster.map((r, i) => {
+      const f = makeFighter(i, !r.bot, { name: r.name, color: NET_COLORS[i % NET_COLORS.length], slot: r.slot }, roster.length);
+      // Someone who left stays out of every later round.
+      if (net.gone.has(r.slot)) { f.gone = true; f.out = true; f.fall = 9; f.name += ' (left)'; }
+      return f;
+    });
+  }
+
+  function startOnline(m) {
+    mode = 'online';
+    const roster = m.roster.slice(0, 8);
+    net = { party, id: m.id, roster, inputs: new Map(), gone: new Set(), dashes: 0, sendT: 0, fx: [], me: Math.max(0, roster.findIndex(r => r.slot === m.me)) };
+    wins = roster.map(() => 0); kos = 0; round = 0;
+    ui.hide();
+    if (party.isHost) nextRound();
+    else { fighters = netFighters(); state = 'countdown'; countT = 3; banner = { text: 'Get ready!', t: 2, color: '#fff' }; }
+    updateHud();
+  }
+
+  const netFx = e => { if (net && party.isHost) net.fx.push(e); };
+  const r1 = v => Math.round(v * 10) / 10;
+
+  // Host: the whole fight, 20 times a second.
+  function hostSend(dt) {
+    net.sendT -= dt;
+    if (net.sendT > 0) return;
+    net.sendT = 0.05;
+    party.world({
+      id: net.id, st: state, ct: r1(countT), r: round, ar: r1(arenaR), w: wins,
+      bn: banner ? [banner.text, banner.color, r1(banner.t)] : 0,
+      f: fighters.map(f => [Math.round(f.x), Math.round(f.y), Math.round(f.vx), Math.round(f.vy), f.out ? 1 : 0, r1(f.dashT), r1(f.cd), f.power ? POWERS.findIndex(p => p.id === f.power) : -1, r1(f.face)]),
+      p: powers.map(p => [POWERS.findIndex(q => q.id === p.id), Math.round(p.x), Math.round(p.y)]),
+      e: net.fx.splice(0),
+    });
+  }
+
+  // Everyone else: copy the host's world, but steer our own brawler right away.
+  function applyWorld(w) {
+    if (!Array.isArray(w.f) || w.f.length !== fighters.length) return;
+    const was = state;
+    state = w.st; countT = w.ct; round = w.r; arenaR = w.ar;
+    if (Array.isArray(w.w)) wins = w.w.slice(0, fighters.length);
+    if (w.bn) { if (!banner || banner.text !== w.bn[0]) banner = { text: w.bn[0], color: w.bn[1], t: w.bn[2] }; } else banner = null;
+    if (was === 'countdown' && state === 'play') Arcade.tone({ freq: 880, dur: 0.2, type: 'square', vol: 0.05 });
+    if (was !== 'countdown' && state === 'countdown') { for (const f of fighters) if (!f.gone) { f.out = false; f.fall = 0; f.snap = true; } }
+    const me = myIdx();
+    w.f.forEach((a, i) => {
+      const f = fighters[i];
+      const [x, y, vx, vy, out, dashT, cd, pw, face] = a;
+      if (out && !f.out) {
+        f.out = true; f.fall = 0;
+        fx.burst(20, () => ({ x: f.x, y: f.y, vx: R(-120, 120), vy: R(-120, 120), life: R(0.4, 0.8), size: R(3, 6), color: f.color, drag: 2, shape: 'square' }));
+        if (i === me) shake.add(0.4);
+        Arcade.tone({ freq: 500, to: 80, dur: 0.6, type: 'sine', vol: 0.05 });
+      }
+      if (!out) f.out = false;
+      f.power = pw >= 0 ? POWERS[pw].id : null;
+      f.tx = x; f.ty = y;
+      if (f.snap || state === 'countdown') { f.x = x; f.y = y; f.vx = vx; f.vy = vy; f.snap = false; }
+      if (i === me) {
+        // Ease toward the host; take its velocity when something knocked us hard.
+        const ex = x - f.x, ey = y - f.y;
+        if (Math.hypot(ex, ey) > 90) { f.x = x; f.y = y; }
+        else { f.x += ex * 0.25; f.y += ey * 0.25; }
+        if (Math.hypot(vx - f.vx, vy - f.vy) > 220) { f.vx = vx; f.vy = vy; f.squash = 0.25; }
+      } else { f.vx = vx; f.vy = vy; f.dashT = dashT; f.cd = cd; f.face = face; }
+    });
+    powers = (w.p || []).map(([k, x, y]) => ({ ...POWERS[k], x, y, bob: powers.find(p => p.x === x && p.y === y)?.bob || 0 }));
+    for (const e of w.e || []) {
+      if (e[0] === 'b') {
+        const [, mx, my, hard] = e;
+        if (hard > 0.6) { floats.add('BONK!', mx, my - 20, { color: '#ffd23f', size: 18 + hard * 6 }); shake.add(0.25 * hard); }
+        fx.burst(Math.round(4 + hard * 10), () => ({ x: mx, y: my, vx: R(-160, 160), vy: R(-160, 160), life: R(0.25, 0.5), size: R(2, 4), color: '#fff3b0', shape: 'spark', drag: 3 }));
+        Arcade.tone({ freq: 180 + hard * 120, to: 90, dur: 0.12, type: 'square', vol: 0.02 + hard * 0.03 });
+      } else if (e[0] === 'k' && e[1] === me) {
+        kos++; const v = fighters[e[2]];
+        if (v) floats.add('Knockout!', v.x, v.y - 30, { color: '#ffd23f', size: 16 });
+        Arcade.flag('bonk-brawl-ko');
+        updateHud();
+      } else if (e[0] === 'p') {
+        const f = fighters[e[1]], p = POWERS[e[2]];
+        if (f && p) { floats.add(p.label, f.x, f.y - 30, { color: p.color, size: 14 }); Arcade.tone({ freq: 700, to: 1100, dur: 0.12, type: 'triangle', vol: 0.04 }); }
+      }
+    }
+    updateHud();
+  }
+
+  function guestUpdate(dt) {
+    time += dt;
+    if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+    if (state === 'countdown') countT = Math.max(0, countT - dt);
+    const me = myIdx();
+    for (const f of fighters) {
+      if (f.out) { f.fall += dt; continue; }
+      if (f.i === me) {
+        if (state === 'play') {
+          const inp = localInput();
+          const m = Math.hypot(inp.mx, inp.my);
+          if (m) { f.vx += inp.mx / m * 900 * dt; f.vy += inp.my / m * 900 * dt; f.face = Math.atan2(inp.my, inp.mx); }
+          if (inp.dash) dash(f, inp.mx, inp.my);
+        }
+        const max = f.dashT > 0 ? 900 : 260, v = Math.hypot(f.vx, f.vy);
+        if (v > max) { f.vx *= max / v; f.vy *= max / v; }
+        const fr = f.dashT > 0 ? 1.2 : 3.4;
+        f.vx *= Math.exp(-fr * dt); f.vy *= Math.exp(-fr * dt);
+        f.x += f.vx * dt; f.y += f.vy * dt;
+        f.dashT = Math.max(0, f.dashT - dt); f.cd = Math.max(0, f.cd - dt);
+      } else {
+        // Others: run on from the last snapshot and ease toward it.
+        if (f.tx != null) { f.tx += f.vx * dt; f.ty += f.vy * dt; const k = Math.min(1, dt * 14); f.x += (f.tx - f.x) * k; f.y += (f.ty - f.y) * k; }
+        f.dashT = Math.max(0, f.dashT - dt);
+      }
+      f.squash *= Math.exp(-8 * dt);
+    }
+    dashPressed[0] = dashPressed[1] = false;
+    fx.update(dt); floats.update(dt); shake.update(dt);
+    net.sendT -= dt;
+    if (net.sendT <= 0) {
+      net.sendT = 1 / 30;
+      const inp = localInput();
+      party.state({ mx: inp.mx, my: inp.my, d: net.dashes });
+    }
+  }
+
+  function netEndMatch(champ) {
+    const order = fighters.map((f, i) => ({ f, w: wins[i], k: f.kos || 0, i })).sort((a, b) => b.w - a.w || b.k - a.k || a.i - b.i);
+    party.end({
+      title: `${fighters[champ].name} wins the brawl!`,
+      rows: order.map(o => ({ name: o.f.name + (o.f.human ? '' : ' (bot)'), text: `${o.w} round${o.w === 1 ? '' : 's'} · ${o.k} KO${o.k === 1 ? '' : 's'}`, win: o.i === champ })),
+    });
+  }
 
   // ---------- Drawing ----------
 
@@ -339,15 +534,23 @@
     ctx.restore();
     if (state === 'menu') return;
     // Round wins.
+    const cols = fighters.length > 4 ? 4 : fighters.length;
     fighters.forEach((f, i) => {
-      const x = 20 + i * 160;
-      Gfx.card(ctx, x, 10, 150, 30);
-      ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(x + 14, 25, 7, 0, TAU); ctx.fill();
-      Gfx.text(ctx, f.name, x + 28, 25, { size: 12, align: 'left', stroke: null, color: f.out ? '#8d94a1' : '#fff' });
-      for (let k = 0; k < ROUNDS; k++) { ctx.fillStyle = k < wins[i] ? '#ffd23f' : 'rgba(255,255,255,0.18)'; ctx.beginPath(); ctx.arc(x + 108 + k * 13, 25, 5, 0, TAU); ctx.fill(); }
+      const x = 20 + (i % cols) * 160, y = 10 + Math.floor(i / cols) * 34;
+      Gfx.card(ctx, x, y, 150, 30);
+      ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(x + 14, y + 15, 7, 0, TAU); ctx.fill();
+      const nm = f.name.length > 10 ? f.name.slice(0, 9) + '…' : f.name;
+      Gfx.text(ctx, nm, x + 28, y + 15, { size: 12, align: 'left', stroke: null, color: f.out ? '#8d94a1' : '#fff' });
+      for (let k = 0; k < ROUNDS; k++) { ctx.fillStyle = k < wins[i] ? '#ffd23f' : 'rgba(255,255,255,0.18)'; ctx.beginPath(); ctx.arc(x + 108 + k * 13, y + 15, 5, 0, TAU); ctx.fill(); }
     });
+    if (mode === 'online' && fighters[myIdx()] && !fighters[myIdx()].out && state !== 'over') {
+      const f = fighters[myIdx()];
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(f.x - 6, f.y - f.r - 34); ctx.lineTo(f.x + 6, f.y - f.r - 34); ctx.lineTo(f.x, f.y - f.r - 26); ctx.closePath(); ctx.stroke();
+    }
     if (state === 'countdown') Gfx.text(ctx, String(Math.ceil(countT)), CX, CY, { size: 60, color: '#fff', width: 8 });
-    if (banner) { ctx.globalAlpha = Math.min(1, banner.t * 2); Gfx.text(ctx, banner.text, CX, 90, { size: 30, color: banner.color, width: 6 }); ctx.globalAlpha = 1; }
+    if (banner) { ctx.globalAlpha = Math.min(1, banner.t * 2); Gfx.text(ctx, banner.text, CX, fighters.length > 4 ? 112 : 90, { size: 30, color: banner.color, width: 6 }); ctx.globalAlpha = 1; }
+    if (mode === 'online' && fighters[myIdx()]?.out && state === 'play') Gfx.text(ctx, 'Knocked out! Watch the rest of the round…', CX, H - 40, { size: 14, color: '#fff' });
     if (arenaR < R0 - 2 && state === 'play') Gfx.text(ctx, 'The arena is shrinking!', CX, H - 18, { size: 13, color: '#ff8a80' });
   }
 
@@ -364,21 +567,22 @@
       <p style="font-size:13px"><b>WASD</b> or arrows to move, <b>Space</b> to dash. Grab power-ups: <b>Heavy</b> (hard to move), <b>Spring</b> (bigger bonks), <b>Shield</b>.</p>
       <div class="row">${LEVELS.map((l, i) => `<button class="btn ${i === level ? '' : 'secondary'}" type="button" data-level="${i}">${l.name}</button>`).join('')}</div>
       <div class="menu" style="margin-top:8px"><button class="btn secondary" type="button" data-two>Two players, one keyboard</button></div>
-      <p style="font-size:12px;color:var(--muted);margin:6px 0 0">Two players: Blue uses <b>WASD</b> + <b>Space</b>, Red uses the <b>arrows</b> + <b>Enter</b>. Two bots join in.</p>`;
+      <p style="font-size:12px;color:var(--muted);margin:6px 0 0">Two players: Blue uses <b>WASD</b> + <b>Space</b>, Red uses the <b>arrows</b> + <b>Enter</b>. Two bots join in.</p>
+      ${party.html('Online brawl · up to 8 players, live')}`;
   }
   function wireMenu(p) {
     p.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => { level = +b.dataset.level; Arcade.save('bonk:level', level); p.querySelectorAll('[data-level]').forEach(x => x.classList.toggle('secondary', +x.dataset.level !== level)); }));
     p.querySelector('[data-two]').addEventListener('click', () => startMatch('two'));
+    party.wire(p);
   }
   const intro = () => ({ title: '🥊 Bonk Brawl', html: menuHtml(), button: 'Brawl vs bots', onAction: () => startMatch('bots'), onRender: wireMenu });
-  function showMenu() { state = 'menu'; mode = 'bots'; fighters = [0, 1, 2, 3].map(i => makeFighter(i, i === 0)); ui.show(intro()); updateHud(); }
+  function showMenu() { if (party.on) party.leave(false); net = null; state = 'menu'; mode = 'bots'; fighters = [0, 1, 2, 3].map(i => makeFighter(i, i === 0)); ui.show(intro()); updateHud(); }
 
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.033, (now - last) / 1000);
     last = now;
-    const duel = typeof Versus !== 'undefined' && Versus.active();
-    if ((state === 'play' || state === 'countdown' || state === 'roundover') && (overlayEl.hidden || duel)) update(dt);
+    if ((state === 'play' || state === 'countdown' || state === 'roundover') && (overlayEl.hidden || mode === 'online')) update(dt);
     else { time += dt; fx.update(dt); floats.update(dt); shake.update(dt); }
     draw();
     requestAnimationFrame(frame);
@@ -386,6 +590,7 @@
 
   fighters = [0, 1, 2, 3].map(i => makeFighter(i, i === 0));
   updateHud();
-  Versus.attach({ ui, start: () => startMatch('bots'), score: () => Math.round((kos * 100 + wins[0] * 250) * [0.7, 1, 1.4][level]), intro: intro() });
+  Arcade.setScoreSource?.(() => (mode === 'bots' ? Math.round((kos * 100 + wins[0] * 250) * [0.7, 1, 1.4][level]) : 0));
+  if (!party.autoJoin()) ui.show(intro());
   requestAnimationFrame(frame);
 })();

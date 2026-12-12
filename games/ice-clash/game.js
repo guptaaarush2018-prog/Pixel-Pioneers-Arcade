@@ -1,3 +1,6 @@
+/* Ice Clash: three-on-three hockey with goalies. Online (party.js): a live match against a real
+   player, each running a whole team (the guest's team is the right-hand one). The host's browser
+   runs the game and streams it; the guest sends its stick. */
 (() => {
   const W = 960, H = 540;
   const L = 50, R = 910, T = 78, B = 508, CR = 92;   // the rink and its corner radius
@@ -11,7 +14,8 @@
   const STEP = 1 / 60;
   // Test hook: #autopilot lets the bot play your team too, at six times speed, and posts no score.
   const AUTOPILOT = location.hash === '#autopilot';
-  const ME = { name: 'Pioneers', color: '#ffc53d', dark: '#4a3608', num: '#1c1500' };
+  const HOME = { name: 'Pioneers', color: '#ffc53d', dark: '#4a3608', num: '#1c1500' };
+  let ME = HOME;
   const RIVALS = [
     { name: 'Glacier Wolves', color: '#4f8cff', dark: '#10244a', num: '#ffffff' },
     { name: 'Harbor Sharks', color: '#2ec4b6', dark: '#0d3b37', num: '#ffffff' },
@@ -54,7 +58,7 @@
     g = {
       period: 1, time: PERIOD, ot: false, score: [0, 0], myGoals: 0, shots: [0, 0],
       players: [], puck: { x: W / 2, y: MID_Y, vx: 0, vy: 0, owner: null, last: -1, grace: 0, block: null, blockT: 0, trail: [] },
-      ctrl: 0, wait: 0, banner: null, events: [], drop: 0,
+      ctrl: 0, ctrl2: null, wait: 0, banner: null, events: [], drop: 0,
     };
     for (const team of [0, 1]) {
       SPOTS.forEach((s, i) => g.players.push({ team, i: g.players.length, role: s.role, spot: s, x: 0, y: 0, vx: 0, vy: 0, dir: team ? Math.PI : 0, stun: 0, check: 0, burst: 1, think: Math.random() * 0.3, aim: null, stride: Math.random() * 6, charge: 0, held: false }));
@@ -68,7 +72,10 @@
   const skaters = t => team(t).filter(p => p.role !== 'G');
   const goalie = t => team(t).find(p => p.role === 'G');
   const attackDir = t => (t === 0 ? 1 : -1);
-  const me = () => g.players[g.ctrl];
+  const me = () => g.players[net && net.me === 1 ? g.ctrl2 ?? g.ctrl : g.ctrl];
+  // The skater a person is steering right now (team 0 here, team 1 online for the guest).
+  const isCtrl = p => (p.team === 0 ? p.i === g.ctrl : g.ctrl2 != null && p.i === g.ctrl2);
+  const setCtrl = (t, i) => { if (t === 0) g.ctrl = i; else if (g.ctrl2 != null) g.ctrl2 = i; };
 
   function faceoff() {
     const p = g.puck;
@@ -85,6 +92,7 @@
       q.dir = q.team ? Math.PI : 0;
     }
     g.ctrl = skaters(0).find(q => q.role === 'C').i;
+    if (net) g.ctrl2 = skaters(1).find(q => q.role === 'C').i;
     state = 'faceoff';
     g.drop = 1.2;
     g.banner = { text: g.ot ? 'Sudden death!' : g.period > 1 && g.time === PERIOD ? `Period ${g.period}` : 'Face-off', t: 1.2 };
@@ -145,7 +153,7 @@
     // Aim: towards the far side of the net from the goalie, with error that grows with power.
     const gk = goalie(1 - t);
     const far = gk.y < MID_Y ? 1 : -1;
-    const human = p.team === 0 && p.i === g.ctrl;
+    const human = isCtrl(p);
     let tx = gx, ty = MID_Y + far * (MOUTH - 8);
     const toGoal = Math.atan2(ty - p.y, tx - p.x);
     // You shoot where you're facing; the assist only nudges it towards the net when you face it.
@@ -181,7 +189,7 @@
     const a = Math.atan2(ty - p.y, tx - p.x);
     release(p, Math.cos(a) * speed, Math.sin(a) * speed);
     g.events.push('pass');
-    if (p.team === 0) g.ctrl = best.i;
+    setCtrl(p.team, best.i);
   }
 
   function release(p, vx, vy) {
@@ -303,7 +311,7 @@
     lamp[1 - t] = 3;
     state = 'goal';
     g.wait = 2.6;
-    g.banner = { text: t === 0 ? 'GOAL!' : `${rival.name.split(' ').pop()} score`, t: 2.6, team: t };
+    g.banner = { text: net ? `${(t ? rival : ME).name} scores!` : t === 0 ? 'GOAL!' : `${rival.name.split(' ').pop()} score`, t: 2.6, team: t };
     g.events.push(t === 0 ? 'goal' : 'against');
     Sports.slowmo(1.2, 0.3);
     Sports.buzz(t === 0 ? [40, 40, 90] : 60);
@@ -353,7 +361,7 @@
       p.vy *= Math.pow(0.3, dt);
     } else if (p.check > 0) {
       p.check -= dt;
-    } else if (p.team === 0 && p.i === g.ctrl && !AUTOPILOT) {
+    } else if (isCtrl(p) && !AUTOPILOT) {
       human(p, dt);
     } else {
       ai(p, dt);
@@ -373,7 +381,7 @@
         pk.last = p.team;
         pk.grace = 0.45;
         pk.shot = null;
-        if (p.team === 0) g.ctrl = p.i;
+        setCtrl(p.team, p.i);
         g.events.push('catch');
       } else {
         pk.vx *= 0.5;
@@ -385,7 +393,7 @@
     // Stick checks: a defender close to the puck can poke it away.
     if (pk.owner && pk.owner.team !== p.team && pk.owner.role !== 'G' && pk.grace <= 0 && p.stun <= 0) {
       const d = len(pk.x - p.x, pk.y - p.y);
-      const rate = p.team === 0 ? 2.6 : L8.steal;
+      const rate = p.team === 0 || net ? 2.6 : L8.steal;
       if (d < PR + 12 && Math.random() < rate * dt) knockLoose(pk.owner, p, 0.25);
     }
   }
@@ -404,7 +412,7 @@
   }
 
   function human(p, dt) {
-    const inp = input;
+    const inp = p.team === 1 && net ? net.input : input;
     const pk = g.puck;
     let mx = clamp(inp.mx, -1, 1), my = clamp(inp.my, -1, 1);
     const bursting = inp.burst && p.burst > 0.05 && (mx || my);
@@ -421,7 +429,7 @@
     if (inp.pass !== inp.seenPass) {
       inp.seenPass = inp.pass;
       if (pk.owner === p) pass(p);
-      else switchPlayer();
+      else switchPlayer(p.team);
     }
   }
 
@@ -434,10 +442,10 @@
     g.events.push('whoosh');
   }
 
-  function switchPlayer() {
+  function switchPlayer(t = 0) {
     const pk = g.puck;
-    const options = skaters(0).filter(q => q.i !== g.ctrl).sort((a, b) => len(a.x - pk.x, a.y - pk.y) - len(b.x - pk.x, b.y - pk.y));
-    if (options[0]) { g.ctrl = options[0].i; g.events.push('switch'); }
+    const options = skaters(t).filter(q => !isCtrl(q)).sort((a, b) => len(a.x - pk.x, a.y - pk.y) - len(b.x - pk.x, b.y - pk.y));
+    if (options[0]) { setCtrl(t, options[0].i); g.events.push('switch'); }
   }
 
   // Bot skaters: carry and shoot, support the carrier, or defend between the puck and the net.
@@ -476,7 +484,7 @@
       return moveTo(p, tx, ty, dt, top * 0.9);
     }
     // Defend. The skater nearest the puck chases it; the others cover the slot.
-    const chaser = skaters(t).filter(q => !(q.team === 0 && q.i === g.ctrl)).sort((a, b) => len(a.x - pk.x, a.y - pk.y) - len(b.x - pk.x, b.y - pk.y))[0];
+    const chaser = skaters(t).filter(q => !isCtrl(q)).sort((a, b) => len(a.x - pk.x, a.y - pk.y) - len(b.x - pk.x, b.y - pk.y))[0];
     if (chaser === p) {
       const lead = 0.25;
       const tx = pk.x + pk.vx * lead, ty = pk.y + pk.vy * lead;
@@ -614,6 +622,7 @@
   }
 
   function endGame() {
+    if (net) return netEnd();
     state = 'over';
     Sports.stopCrowd();
     const [a, b] = g.score;
@@ -718,7 +727,7 @@
   }
 
   function pause() {
-    if (state === 'menu' || state === 'over' || state === 'paused') return;
+    if (state === 'menu' || state === 'over' || state === 'paused' || net) return;
     pause.was = state;
     state = 'paused';
     ui.show({ title: 'Paused', html: `<p>${ME.name} ${g.score[0]} – ${g.score[1]} ${rival.name}</p>`, button: 'Resume', onAction: resume });
@@ -1084,7 +1093,8 @@
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (g && state !== 'paused' && state !== 'menu' && state !== 'over') {
+    if (g && net && !party.isHost && state !== 'menu' && state !== 'over') { guestTick(dt); sounds(g.events.splice(0)); }
+    else if (g && state !== 'paused' && state !== 'menu' && state !== 'over') {
       if (state === 'intermission') {
         g.wait -= dt;
         if (g.wait <= 0) faceoff();
@@ -1095,7 +1105,9 @@
           acc -= STEP;
         }
       }
-      sounds(g.events.splice(0));
+      const ev = g.events.splice(0);
+      if (net) { net.ev = (net.ev || []).concat(ev).slice(-20); hostSend(dt); }
+      sounds(ev);
     }
     draw(state === 'paused' ? 0 : dt);
     updateHud();
@@ -1104,27 +1116,138 @@
 
   renderRink();
   const levelChips = () => `<div class="menu"><div class="row">${LEVELS.map((l, i) => `<button class="chip" type="button" data-level="${i}" aria-pressed="${i === level}">${l.name}</button>`).join('')}</div></div>`;
-  Versus.attach({
-    ui,
-    start,
-    score: () => (g ? Math.max(0, Math.round((g.score[0] * 120 - g.score[1] * 40 + g.shots[0] * 5) * L8.mult)) : 0),
-    intro: {
+  const intro = {
       title: 'Ice Clash',
-      html: `<p>Three-on-three hockey with goalies. Three one-minute periods; tied games go to sudden-death overtime.</p>
+      get html() { return `<p>Three-on-three hockey with goalies. Three one-minute periods; tied games go to sudden-death overtime.</p>
         <ul>
           <li><span class="kbd-only"><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> skate, <kbd>Shift</kbd> to burst.</span><span class="touch-only">Drag on the rink to skate.</span></li>
           <li>Tap <b class="kbd-only">Space</b><b class="touch-only">Shoot</b> for a wrist shot, hold it to wind up a slapshot.</li>
           <li><b class="kbd-only">Z</b><b class="touch-only">Pass</b> passes; without the puck it switches skater, and Shoot throws a body check.</li>
-        </ul>${levelChips()}`,
+        </ul>${levelChips()}${party.html('Live match online · your team against a real player')}`; },
       button: 'Drop the puck',
       onAction: () => { ui.hide(); start(); },
-      onRender: panel => panel.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => {
-        level = +b.dataset.level;
-        L8 = LEVELS[level];
-        Arcade.save('ice:level', level);
-        panel.querySelectorAll('[data-level]').forEach(x => x.setAttribute('aria-pressed', x === b));
-      })),
+      onRender: panel => {
+        party.wire(panel);
+        panel.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => {
+          level = +b.dataset.level;
+          L8 = LEVELS[level];
+          Arcade.save('ice:level', level);
+          panel.querySelectorAll('[data-level]').forEach(x => x.setAttribute('aria-pressed', x === b));
+        }));
+      },
+  };
+
+  // ---------- Online (party.js) ----------
+  // net: { id, me: 0 | 1, names, input (the guest's stick, on the host), sendT, sc }
+  let net = null;
+  const party = Party.create({
+    ui, title: 'Ice Clash', max: 2, min: 2,
+    onStart: m => {
+      const humans = m.roster.filter(r => !r.bot).slice(0, 2);
+      net = { id: m.id, me: Math.max(0, humans.findIndex(r => r.slot === m.me)), names: humans.map(r => r.name), input: { mx: 0, my: 0, burst: false, shoot: false, pass: 0, seenPass: 0 }, sendT: 0, sc: [0, 0] };
+      ui.hide();
+      Arcade.countPlay();
+      level = 1; L8 = LEVELS[1];
+      newGame();
+      ME = { ...HOME, name: net.names[0] || 'Home' };
+      rival = { ...RIVALS[0], name: net.names[1] || 'Away' };
+      excite = 0;
+      Sports.startCrowd();
+      Sports.sfx.whistle();
     },
+    onState: (slot, st) => {
+      if (!net || !party.isHost || !st) return;
+      const i = net.input;
+      i.mx = clamp(+st.mx || 0, -1, 1); i.my = clamp(+st.my || 0, -1, 1); i.burst = !!st.b; i.shoot = !!st.s;
+      // Pass presses arrive as a running count; the first one we hear is the starting point.
+      if (!i.got) { i.got = true; i.seenPass = st.p | 0; }
+      i.pass = st.p | 0;
+    },
+    onWorld: w => { if (net && !party.isHost && w?.id === net.id) applyWorld(w); },
+    onLeft: () => {
+      if (!net || !g || state === 'over') return;
+      net.forfeit = true;
+      if (party.isHost) netEnd();
+    },
+    onHost: () => { if (net?.forfeit) netEnd(); },
+    onEnd: () => {
+      state = 'over';
+      Sports.stopCrowd();
+      if (net && g && g.score[net.me] > g.score[1 - net.me]) Arcade.flag('ice-clash-win');
+      Arcade.flag('online-match');
+    },
+    onRoom: () => { state = 'menu'; ME = HOME; },
+    onExit: () => { net = null; ME = HOME; state = 'menu'; Sports.stopCrowd(); ui.show(intro); },
   });
+
+  const r1 = v => Math.round(v * 10) / 10;
+  function hostSend(dt) {
+    net.sendT -= dt;
+    if (net.sendT > 0) return;
+    net.sendT = 0.05;
+    const pk = g.puck;
+    party.world({
+      id: net.id, st: state, per: g.period, t: r1(g.time), ot: g.ot ? 1 : 0, sc: g.score, sh: g.shots, c: [g.ctrl, g.ctrl2],
+      P: g.players.map(p => [r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy), Math.round(p.dir * 100) / 100, p.stun > 0 ? 1 : 0, r1(p.charge || 0), p.check > 0 ? 1 : 0, r1(p.dive || 0)]),
+      pk: [r1(pk.x), r1(pk.y), Math.round(pk.vx), Math.round(pk.vy), pk.owner ? pk.owner.i : -1],
+      bn: g.banner ? [g.banner.text, g.banner.team ?? -1, r1(g.banner.t)] : 0,
+      ev: net.ev.splice(0),
+    });
+  }
+
+  function applyWorld(w) {
+    state = w.st; g.period = w.per; g.time = w.t; g.ot = !!w.ot; g.shots = w.sh || g.shots;
+    if (Array.isArray(w.c)) { g.ctrl = w.c[0]; g.ctrl2 = w.c[1]; }
+    if (Array.isArray(w.sc) && (w.sc[0] !== g.score[0] || w.sc[1] !== g.score[1])) {
+      const t = w.sc[0] > g.score[0] ? 0 : 1;
+      g.score = w.sc.slice(0, 2);
+      lamp[1 - t] = 3;
+      fx.confetti(GOAL_X[1 - t], MID_Y, t === net.me ? 90 : 30, t === 0 ? [ME.color, '#ffffff'] : [rival.color, '#ffffff']);
+      Sports.sting(`${(t ? rival : ME).name} scores!`, `${ME.name} ${g.score[0]} – ${g.score[1]} ${rival.name}`, t === 0 ? ME.color : rival.color);
+      if (t === net.me) { excite = 1; shake.kick(8); }
+    }
+    (w.P || []).forEach((a, i) => {
+      const p = g.players[i];
+      if (!p) return;
+      const [x, y, vx, vy, dir, stun, charge, check, dive] = a;
+      if (p.tx == null || state === 'faceoff') { p.x = x; p.y = y; }
+      p.tx = x; p.ty = y; p.vx = vx; p.vy = vy; p.dir = dir; p.stun = stun ? 0.2 : 0; p.charge = charge; p.check = check ? 0.1 : 0; p.dive = dive;
+    });
+    const pk = g.puck;
+    if (w.pk) { const [x, y, vx, vy, own] = w.pk; pk.tx = x; pk.ty = y; pk.vx = vx; pk.vy = vy; pk.owner = own >= 0 ? g.players[own] : null; if (Math.hypot(x - pk.x, y - pk.y) > 80) { pk.x = x; pk.y = y; } }
+    if (w.bn) { if (!g.banner || g.banner.text !== w.bn[0]) g.banner = { text: w.bn[0], team: w.bn[1] >= 0 ? w.bn[1] : undefined, t: w.bn[2] }; } else g.banner = null;
+    for (const e of w.ev || []) g.events.push(e);
+  }
+
+  function guestTick(dt) {
+    const k = Math.min(1, dt * 14);
+    for (const p of g.players) {
+      if (p.tx == null) continue;
+      p.tx += p.vx * dt; p.ty += p.vy * dt;
+      p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k;
+      p.stride += len(p.vx, p.vy) * dt / 14;
+    }
+    const pk = g.puck;
+    if (pk.owner) { pk.x += (pk.owner.x + Math.cos(pk.owner.dir) * (PR + 4) - pk.x) * k; pk.y += (pk.owner.y + Math.sin(pk.owner.dir) * (PR + 4) - pk.y) * k; }
+    else if (pk.tx != null) { pk.tx += pk.vx * dt; pk.ty += pk.vy * dt; pk.x += (pk.tx - pk.x) * k; pk.y += (pk.ty - pk.y) * k; }
+    if (g.banner) { g.banner.t -= dt; if (g.banner.t <= 0) g.banner = null; }
+    net.sendT -= dt;
+    if (net.sendT <= 0) { net.sendT = 1 / 30; party.state({ mx: input.mx, my: input.my, b: input.burst ? 1 : 0, s: input.shoot ? 1 : 0, p: input.pass }); }
+  }
+
+  function netEnd() {
+    if (!net || net.ended) return;
+    net.ended = true;
+    const [a, b] = g.score;
+    const w = net.forfeit ? (party.isHost ? net.me : 1 - net.me) : a === b ? -1 : a > b ? 0 : 1;
+    party.end({
+      title: w < 0 ? 'Tie game!' : `${net.names[w]} wins! 🏒`,
+      line: net.forfeit ? 'The other player left.' : `${net.names[0]} ${a} – ${b} ${net.names[1]} · shots ${g.shots[0]} – ${g.shots[1]}`,
+      rows: [0, 1].filter(i => net.names[i]).map(i => ({ name: net.names[i], text: `${g.score[i]} goal${g.score[i] === 1 ? '' : 's'}`, win: i === w })).sort((x, y) => y.win - x.win),
+    });
+  }
+
+  Arcade.setScoreSource?.(() => (g && !net ? Math.max(0, Math.round((g.score[0] * 120 - g.score[1] * 40 + g.shots[0] * 5) * L8.mult)) : 0));
+  if (!party.autoJoin()) ui.show(intro);
   requestAnimationFrame(frame);
 })();

@@ -2,7 +2,9 @@
    loop the loop), push down to dive; diving gains speed, climbing bleeds it, and too slow is a
    stall. The plane rolls itself upright after a half loop, so up always means "nose up".
    Squadron: waves of enemy planes and blimps. Ace duel: one CPU ace, first to 5. Two players:
-   the same on one keyboard. The arena wraps around left and right. */
+   the same on one keyboard. Live dogfight: the same against a real player online (party.js; the
+   host's browser flies both planes and streams them, the guest's own plane is predicted so the
+   stick answers at once). The arena wraps around left and right. */
 (() => {
   const ID = 'cloud-aces';
   const W = 960, H = 540, TAU = Math.PI * 2;
@@ -100,8 +102,8 @@
     p.hitT = Math.max(0, p.hitT - dt);
     p.spawnT = Math.max(0, p.spawnT - dt);
     p.bumpT = Math.max(0, (p.bumpT || 0) - dt);
-    if (input.fire) shoot(p);
-    if (input.rocket) launchRocket(p);
+    if (input.fire && !guest()) shoot(p);
+    if (input.rocket && !guest()) launchRocket(p);
     // Smoke from a damaged plane, and wingtip trails at speed.
     p.trail -= dt;
     if (p.trail <= 0) {
@@ -111,7 +113,7 @@
       if (hurt) fx.emit({ x: bx, y: by, vx: R(-15, 15), vy: R(-30, -10), life: R(0.6, 1.1), size: R(4, 7), grow: 9, color: p.hp <= 1 ? '#3a3a3a' : '#8a8a8a', drag: 1 });
       else if (p.boosting || p.s > 330) fx.emit({ x: bx, y: by, life: 0.35, size: 2.5, grow: -4, color: 'rgba(255,255,255,0.7)' });
     }
-    if (p.y >= GROUND - 6) crash(p);
+    if (p.y >= GROUND - 6 && !guest()) crash(p);
   }
 
   function onLoop(p) {
@@ -357,7 +359,7 @@
       const seed = Math.floor(Math.random() * 2 ** 31);
       waveRng = Gfx.rng(seed);
       nextWave();
-    } else if (mode === 'two') {
+    } else if (mode === 'two' || mode === 'net') {
       p2 = makePlane('p2', W - 120, 320, Math.PI, 1);
       planes.push(p2);
       banner = { text: `FIRST TO ${DUEL_TO}`, t: 2, color: '#fff' };
@@ -413,11 +415,13 @@
 
   function nameOf(i) {
     if (mode === 'two') return i === 0 ? 'Blue' : 'Red';
+    if (mode === 'net') return (net?.names[i] || (i ? 'Red' : 'Blue')) + (net && i === net.me ? ' (you)' : '');
     return i === 0 ? 'You' : `${LEVELS[level].name} ace`;
   }
 
   function endDuel() {
     if (state !== 'play') return;
+    if (mode === 'net') return netEnd();
     state = 'over';
     const youWon = wins[0] > wins[1];
     if (mode === 'ace') {
@@ -455,7 +459,7 @@
   }
 
   function pause() {
-    if (state !== 'play' || (typeof Versus !== 'undefined' && Versus.active())) return;
+    if (state !== 'play' || mode === 'net') return;
     state = 'paused';
     ui.show({
       title: 'Paused',
@@ -469,6 +473,7 @@
   // ---------- Update ----------
 
   function update(dt) {
+    if (guest()) return guestUpdate(dt);
     time += dt;
     comboT = Math.max(0, comboT - dt);
     if (comboT === 0) combo = 0;
@@ -477,7 +482,7 @@
         if (p.respawnT > 0) { p.respawnT -= dt; if (p.respawnT <= 0) respawn(p); }
         continue;
       }
-      const input = p.ai ? botInput(p, dt) : inputFor(p === p1 ? 0 : 1);
+      const input = p.ai ? botInput(p, dt) : mode === 'net' && p === p2 ? netInput() : inputFor(p === p1 ? 0 : 1);
       fly(p, input, dt);
     }
     // Squadron spawning.
@@ -580,6 +585,7 @@
     floats.update(dt);
     shake.update(dt);
     if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+    if (mode === 'net') hostSend(dt);
   }
 
   function hitBlimp(bl, dmg, x, y) {
@@ -810,7 +816,8 @@
       planeHud(other, W - 12, 'right', `${nameOf(1)} · ${wins[1]}`, other.k.color);
       Gfx.text(ctx, `${wins[0]} – ${wins[1]}`, W / 2, 30, { size: 26 });
     }
-    if (p1.alive && p1.s < 118) Gfx.text(ctx, 'STALL! DIVE TO GAIN SPEED', W / 2, H - 30, { size: 14, color: '#ff8a80' });
+    const mine = mode === 'net' && net?.me === 1 ? p2 : p1;
+    if (mine.alive && mine.s < 118) Gfx.text(ctx, 'STALL! DIVE TO GAIN SPEED', W / 2, H - 30, { size: 14, color: '#ff8a80' });
     if (banner) {
       ctx.globalAlpha = Math.min(1, banner.t * 2);
       Gfx.text(ctx, banner.text, W / 2, H / 2 - 60, { size: 34, color: banner.color, width: 6 });
@@ -838,9 +845,11 @@
         <div class="row">${LEVELS.map((l, i) => `<button class="btn ${i === prefs.level ? '' : 'secondary'}" type="button" data-level="${i}" title="${l.desc}">${l.name}</button>`).join('')}</div>
         <button class="btn secondary" type="button" data-mode="two">Two players, one keyboard</button>
       </div>
+      ${party.html(`Live dogfight online · first to ${DUEL_TO}`)}
       <p style="font-size:12px;color:var(--muted);margin:6px 0 0">Two players: Blue uses <b>W/S</b>, <b>Space</b> to fire, <b>Left Shift</b> to boost. Red uses <b>↑/↓</b>, <b>Enter</b> to fire, <b>Right Shift</b> to boost. First to ${DUEL_TO}.</p>`;
   }
   function wireMenu(p) {
+    party.wire(p);
     p.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => start(b.dataset.mode)));
     p.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => {
       prefs.level = +b.dataset.level;
@@ -850,6 +859,8 @@
   }
   const intro = () => ({ title: '✈️ Cloud Aces', html: menuHtml(), button: 'Fly Squadron', onAction: () => start('squad'), onRender: wireMenu });
   function showMenu() {
+    if (party.on) party.leave(false);
+    net = null;
     state = 'menu';
     mode = 'squad';
     ui.show(intro());
@@ -862,13 +873,121 @@
   function frame(now) {
     const dt = Math.min(0.033, (now - last) / 1000);
     last = now;
-    if (state === 'play' && (overlayEl.hidden || (typeof Versus !== 'undefined' && Versus.active()))) update(dt);
+    if (state === 'play' && (overlayEl.hidden || mode === 'net')) update(dt);
     else if (state === 'menu' || state === 'over') { fx.update(dt); floats.update(dt); shake.update(dt); time += dt; }
     draw(state === 'paused' ? 0 : dt);
     requestAnimationFrame(frame);
   }
 
+  // ---------- Live dogfight (party.js) ----------
+  // net: { id, me: 0 | 1, names, input, presses, sendT, prev }  p1 is the host's plane, p2 the guest's.
+  let net = null;
+  const guest = () => mode === 'net' && !!net && net.me === 1 && !party.isHost;
+  const party = Party.create({
+    ui, title: 'Cloud Aces', max: 2, min: 2,
+    onStart: m => {
+      const humans = m.roster.filter(r => !r.bot).slice(0, 2);
+      net = { id: m.id, me: humans.findIndex(r => r.slot === m.me), names: humans.map(r => r.name), input: { pitch: 0, boost: false, fire: false, rocket: false }, sendT: 0 };
+      start('net');
+      if (net.me === 1) { planes.forEach(p => { p.tx = p.x; p.ty = p.y; p.ta = p.a; }); }
+    },
+    onState: (slot, st) => {
+      if (!net || !party.isHost || !st) return;
+      net.input = { pitch: clamp(st.p | 0, -1, 1), boost: !!st.b, fire: !!st.f, rocket: !!st.r };
+    },
+    onWorld: w => { if (guest() && w?.id === net.id) applyWorld(w); },
+    onLeft: () => {
+      if (!net || state !== 'play') return;
+      // The other pilot left: we win.
+      wins[net.me] = Math.max(wins[net.me], DUEL_TO);
+      net.forfeit = true;
+      if (party.isHost) netEnd();
+    },
+    onHost: () => { if (net && state === 'play' && net.forfeit) netEnd(); },
+    onEnd: () => {
+      state = 'over';
+      if (net && wins[net.me] > wins[1 - net.me]) Arcade.flag('cloud-aces-duel');
+      Arcade.countPlay(); Arcade.flag('online-match');
+    },
+    onRoom: () => { state = 'menu'; },
+    onExit: () => showMenu(),
+  });
+
+  function netInput() {
+    const i = net.input;
+    return i;
+  }
+
+  const r1 = v => Math.round(v * 10) / 10, r3 = v => Math.round(v * 1000) / 1000;
+  function hostSend(dt) {
+    net.sendT -= dt;
+    if (net.sendT > 0) return;
+    net.sendT = 0.05;
+    party.world({
+      id: net.id, w: wins, bn: banner ? [banner.text, banner.color, r1(banner.t)] : 0,
+      P: [p1, p2].map(p => [r1(p.x), r1(p.y), r3(p.a), r1(p.s), p.flip, r1(p.roll), p.hp, p.alive ? 1 : 0, r1(p.boost), r1(p.spawnT), p.rockets, r1(p.shieldT), r1(p.twinT), p.boosting ? 1 : 0, r1(p.fall)]),
+      B: bullets.map(b => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy), b.team, r1(b.life)]),
+      R: rockets.map(r => [r1(r.x), r1(r.y), r3(r.a), Math.round(r.s), r.team]),
+    });
+  }
+
+  function applyWorld(w) {
+    if (Array.isArray(w.w)) { if (w.w[0] !== wins[0] || w.w[1] !== wins[1]) { wins = w.w.slice(0, 2); updateHud(); } }
+    if (w.bn) { if (!banner || banner.text !== w.bn[0]) banner = { text: w.bn[0], color: w.bn[1], t: w.bn[2] }; } else banner = null;
+    [p1, p2].forEach((p, i) => {
+      const a = w.P?.[i];
+      if (!a) return;
+      const [x, y, ang, sp, flip, roll, hp, alive, boost, spawnT, rk, sh, tw, bst, fall] = a;
+      if (p.alive && !alive) explode(p.x, p.y, 1, p.k.color);
+      if (alive && hp < p.hp && p.alive) { p.hitT = 0.12; fx.burst(4, () => ({ x: p.x, y: p.y, vx: R(-120, 120), vy: R(-120, 60), life: 0.4, size: 2, color: '#ffd27a', shape: 'spark', drag: 2 })); if (i === net.me) shake.add(0.25); }
+      const respawned = alive && !p.alive;
+      p.hp = hp; p.alive = !!alive; p.boost = boost; p.spawnT = spawnT; p.rockets = rk; p.shieldT = sh; p.twinT = tw; p.boosting = !!bst;
+      if (i === net.me && !respawned) {
+        // Our own plane: ease toward the host's copy; snap when far off (a bump, a respawn).
+        const ex = dxWrap(p.x, x), ey = y - p.y;
+        if (Math.hypot(ex, ey) > 70) { p.x = x; p.y = y; p.a = ang; p.s = sp; p.flip = flip; }
+        else { p.x = wrapX(p.x + ex * 0.2); p.y += ey * 0.2; p.a += angDiff(ang, p.a) * 0.15; p.s += (sp - p.s) * 0.2; }
+      } else {
+        if (respawned || p.tx == null) { p.x = x; p.y = y; p.a = ang; }
+        p.tx = x; p.ty = y; p.ta = ang; p.s = sp; p.flip = flip; p.roll = roll; p.fall = fall;
+      }
+    });
+    bullets = (w.B || []).map(([x, y, vx, vy, team, life]) => ({ x, y, vx, vy, team, life }));
+    rockets = (w.R || []).map(([x, y, a, sp, team]) => ({ x, y, a, s: sp, team, life: 1, smoke: 0 }));
+  }
+
+  function guestUpdate(dt) {
+    time += dt;
+    const me = net.me === 1 ? p2 : p1, them = net.me === 1 ? p1 : p2;
+    const inp = inputFor(0);
+    if (me.alive) fly(me, inp, dt);
+    if (them.alive && them.tx != null) {
+      them.tx = wrapX(them.tx + Math.cos(them.ta) * them.s * dt); them.ty += Math.sin(them.ta) * them.s * dt;
+      const k = Math.min(1, dt * 12);
+      them.x = wrapX(them.x + dxWrap(them.x, them.tx) * k); them.y += (them.ty - them.y) * k; them.a += angDiff(them.ta, them.a) * k;
+      them.prop += dt * (20 + them.s / 10);
+    }
+    for (const b of bullets) { b.x = wrapX(b.x + b.vx * dt); b.y += b.vy * dt; }
+    for (const r of rockets) { r.x = wrapX(r.x + Math.cos(r.a) * r.s * dt); r.y += Math.sin(r.a) * r.s * dt; }
+    fx.update(dt); floats.update(dt); shake.update(dt);
+    if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+    net.sendT -= dt;
+    if (net.sendT <= 0) { net.sendT = 1 / 30; party.state({ p: inp.pitch, b: inp.boost ? 1 : 0, f: inp.fire ? 1 : 0, r: inp.rocket ? 1 : 0 }); }
+  }
+
+  function netEnd() {
+    if (!net || net.ended) return;
+    net.ended = true;
+    const w = wins[0] >= wins[1] ? 0 : 1;
+    party.end({
+      title: `${net.names[w]} wins the dogfight! ✈️`,
+      line: net.forfeit ? 'The other pilot left.' : `${wins[0]} – ${wins[1]}`,
+      rows: [0, 1].filter(i => net.names[i]).sort((a, b) => wins[b] - wins[a]).map(i => ({ name: net.names[i], text: `${wins[i]} down${net.forfeit && i !== net.me ? ' · left' : ''}`, win: i === w })),
+    });
+  }
+
   updateHud();
-  Versus.attach({ ui, start: () => start('squad'), score: () => score, intro: intro() });
+  Arcade.setScoreSource?.(() => (mode === 'squad' ? score : 0));
+  if (!party.autoJoin()) ui.show(intro());
   requestAnimationFrame(frame);
 })();

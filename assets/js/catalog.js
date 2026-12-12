@@ -2,8 +2,10 @@
 // index.html (body data-game="<id>") and a 16:10 thumb.svg.
 //   goals:  scores for the Bronze / Silver / Gold achievements
 //   relay:  the room tag a live game uses on the relay (lets friends challenge each other to it)
-//   online: 'ghost' adds a badge on the hub when Firebase is set up; 'live' (real-time matches)
-//           and 'duel' (online score duels, versus.js) do the same when the relay is
+//   rooms:  a live game that uses party.js rooms (so friend challenges send ?party=CODE)
+//   online: 'ghost' adds a badge on the hub when Firebase is set up; 'live' (real-time matches),
+//           'party' (online rooms for many players, party.js) and 'duel' (online score duels,
+//           versus.js) do the same when the relay is
 //           (all games get leaderboards)
 //   extras: game-specific achievements, unlocked with Arcade.flag(id)
 //   url:    a game hosted elsewhere; the hub links out to it (with `thumb` and `by`), and it
@@ -189,9 +191,10 @@ window.CATALOG = [
     id: 'ice-clash',
     title: 'Ice Clash',
     genre: 'Sports',
-    desc: 'Three-on-three hockey with goalies. Skate on real ice momentum, rip wrist shots and wind-up slapshots, throw body checks, and win it in sudden-death overtime.',
+    desc: 'Three-on-three hockey with goalies. Skate on real ice momentum, rip wrist shots and wind-up slapshots, throw body checks, and win it in sudden-death overtime. Play the computer, or take on a real player live online.',
     goals: [700, 1300, 2200],
-    online: 'duel',
+    online: 'live',
+    rooms: true,
     extras: [
       { id: 'ice-clash-win', title: 'Ice Clash: Lamp Lighter', desc: 'Win a game.' },
       { id: 'ice-clash-hard', title: 'Ice Clash: Cup Winner', desc: 'Beat the Hard team.' },
@@ -202,9 +205,9 @@ window.CATALOG = [
     id: 'apex-gp',
     title: 'Apex GP',
     genre: 'Racing',
-    desc: 'Open-wheel Grand Prix racing on twelve circuits. A full season of race weekends with qualifying, plus Time Trial, Elimination, Reverse Sprint and Endurance modes, wet races, six cars to unlock and six AI levels up to Mythic. Draft, boost, manage your tyres and pit when the grip goes, or race a friend live.',
+    desc: 'Open-wheel Grand Prix racing on twelve circuits. A full season of race weekends with qualifying, plus Time Trial, Elimination, Reverse Sprint and Endurance modes, wet races, six cars to unlock and six AI levels up to Mythic. Draft, boost, manage your tyres and pit when the grip goes, or race up to 7 others live in an online room.',
     goals: [900, 1600, 2400],
-    online: 'duel',
+    online: 'party',
     relay: 'apex',
     extras: [
       { id: 'apex-gp-win', title: 'Apex GP: Chequered Flag', desc: 'Win a Grand Prix.' },
@@ -1103,9 +1106,10 @@ window.CATALOG = [
     id: 'cloud-aces',
     title: 'Cloud Aces',
     genre: 'Shooter',
-    desc: 'Biplane dogfights over the countryside. Loop, dive and climb (but don\'t stall), and fight off waves of enemy planes and flak-firing blimps, take on a CPU ace, or duel a friend on one keyboard.',
+    desc: 'Biplane dogfights over the countryside. Loop, dive and climb (but don\'t stall), and fight off waves of enemy planes and flak-firing blimps, take on a CPU ace, duel a friend on one keyboard, or dogfight a real player live online.',
     goals: [3000, 8000, 16000],
-    online: 'duel',
+    online: 'live',
+    rooms: true,
     extras: [
       { id: 'cloud-aces-loop', title: 'Cloud Aces: Loop the Loop', desc: 'Fly a full loop.' },
       { id: 'cloud-aces-wave5', title: 'Cloud Aces: Squadron Leader', desc: 'Reach wave 5.' },
@@ -1257,9 +1261,9 @@ window.CATALOG = [
     id: 'bonk-brawl',
     title: 'Bonk Brawl',
     genre: 'Fighting',
-    desc: 'Four round brawlers on a shrinking floating arena. Bump and dash your rivals off the edge, grab power-ups, and be the last one standing. Against bots, or two players on one keyboard.',
+    desc: 'Four round brawlers on a shrinking floating arena. Bump and dash your rivals off the edge, grab power-ups, and be the last one standing. Against bots, two players on one keyboard, or live online with up to 8 players.',
     goals: [800, 1500, 2500],
-    online: 'duel',
+    online: 'party',
     extras: [
       { id: 'bonk-brawl-ko', title: 'Bonk Brawl: Bonk!', desc: 'Knock a rival off the arena.' },
       { id: 'bonk-brawl-win', title: 'Bonk Brawl: Champion', desc: 'Win a match against the bots.' },
@@ -1271,10 +1275,10 @@ window.CATALOG = [
     id: 'doodle-duel',
     title: 'Doodle Duel',
     genre: 'Party',
-    desc: 'One draws, one guesses. Pick a word, draw it before time runs out, and you both score when it\'s guessed: faster is better. Play a friend online, or pass one device back and forth.',
+    desc: 'One draws, everyone else guesses. Pick a word, draw it before time runs out, and score when it\'s guessed: faster is better. Online rooms of up to 10 take turns drawing, or pass one device back and forth.',
     goals: [300, 600, 900],
     relay: 'doodle',
-    online: 'live',
+    online: 'party',
     extras: [
       { id: 'doodle-duel-quick', title: 'Doodle Duel: Mind Reader', desc: 'Guess a drawing in under 10 seconds.' },
       { id: 'doodle-duel-artist', title: 'Doodle Duel: Artist', desc: 'Have three of your drawings guessed in one online match.' },
@@ -1353,7 +1357,8 @@ window.CATALOG = [
     title: 'Skyhop Trials',
     genre: 'Platformer',
     tagline: 'A 3D obstacle course in the clouds',
-    desc: 'A 3D obstacle course in the sky. Run, jump and double jump through 20 stages in five worlds: moving platforms, spinning bars, crumbling and blinking tiles, conveyor belts, bounce pads, ice, wind and lava. Checkpoints keep it fair, a speedrun timer and a ghost of your best run push you to go faster, and three stars hide on every stage. Score adds up every stage you clear.',
+    desc: 'A 3D obstacle course in the sky. Run, jump and double jump through 20 stages in five worlds: moving platforms, spinning bars, crumbling and blinking tiles, conveyor belts, bounce pads, ice, wind and lava. Checkpoints keep it fair, a speedrun timer and a ghost of your best run push you to go faster, and three stars hide on every stage. Score adds up every stage you clear. Race rooms let up to 8 players run the same course live.',
+    online: 'party',
     goals: [8000, 30000, 60000],
     extras: [
       { id: 'sky-obby-clear', title: 'Skyhop Trials: Liftoff', desc: 'Clear a stage.' },
@@ -1388,9 +1393,9 @@ window.CATALOG = [
     title: 'Kart Kaboom',
     genre: 'Racing',
     tagline: 'A 3D kart battle: last kart rolling wins',
-    desc: 'A 3D kart battle arena. Six karts, three orbiting shields each: grab item boxes for bouncing balls, homing Buzz Seekers, goo puddles, nitro, spare shields and Mega Mode, then knock everyone else out. Drift for mini-turbos, fly off ramps and ride the banks, on two arenas against three bot levels, or drop into an endless public lobby with real players.',
+    desc: 'A 3D kart battle arena. Six karts, three orbiting shields each: grab item boxes for bouncing balls, homing Buzz Seekers, goo puddles, nitro, spare shields and Mega Mode, then knock everyone else out. Drift for mini-turbos, fly off ramps and ride the banks, on two arenas against three bot levels, or drop into an endless public lobby with real players, or a private room with a code for your friends.',
     goals: [500, 1100, 1900],
-    online: 'live',
+    online: 'party',
     extras: [
       { id: 'kart-kaboom-win', title: 'Kart Kaboom: Last Kart Rolling', desc: 'Win a battle.' },
       { id: 'kart-kaboom-hard', title: 'Kart Kaboom: Bot Smasher', desc: 'Win a battle against Hard bots.' },
@@ -1407,7 +1412,8 @@ window.CATALOG = [
     title: 'Mimic Mansion',
     genre: 'Party',
     tagline: 'Hide and seek where you are the furniture',
-    desc: 'Hide and seek in a 3D mansion full of furniture. As a Mimic, turn into any prop you aim at, line it up and hold still while the Seekers search, and taunt for bonus points. As a Seeker, count to 30, then hunt with a camera flash; every wrong flash drains your battery. Six rooms that are always laid out the same way, so you can learn what belongs where, against three bot levels.',
+    desc: 'Hide and seek in a 3D mansion full of furniture. As a Mimic, turn into any prop you aim at, line it up and hold still while the Seekers search, and taunt for bonus points. As a Seeker, count to 30, then hunt with a camera flash; every wrong flash drains your battery. Six rooms that are always laid out the same way, so you can learn what belongs where, against three bot levels, or online in a room of up to 10 players with bots filling the gaps.',
+    online: 'party',
     goals: [600, 1200, 2000],
     extras: [
       { id: 'mimic-mansion-survive', title: 'Mimic Mansion: Perfectly Normal Furniture', desc: 'Survive a round as a Mimic.' },
@@ -1423,7 +1429,8 @@ window.CATALOG = [
     title: 'Ramp Riot',
     genre: 'Racing',
     tagline: 'Flip it, spin it, land it',
-    desc: 'A 3D stunt park with a 24 m mega ramp, quarter pipes, a bowl, a funbox and a line of kickers. In the air, flip, spin and barrel roll, then land on your wheels to bank the points; land again within 3 seconds to build a combo up to x8. Pick a dune buggy, a monster truck or a rocket kart, chase the best 3-minute jam session, or free ride to tick off ten challenges.',
+    desc: 'A 3D stunt park with a 24 m mega ramp, quarter pipes, a bowl, a funbox and a line of kickers. In the air, flip, spin and barrel roll, then land on your wheels to bank the points; land again within 3 seconds to build a combo up to x8. Pick a dune buggy, a monster truck or a rocket kart, chase the best 3-minute jam session, or free ride to tick off ten challenges. Jam rooms put up to 8 riders in the park at once.',
+    online: 'party',
     goals: [8000, 20000, 40000],
     extras: [
       { id: 'ramp-riot-backflip', title: 'Ramp Riot: Send It', desc: 'Land a backflip.' },

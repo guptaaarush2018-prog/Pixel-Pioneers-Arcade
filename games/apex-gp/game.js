@@ -1,7 +1,8 @@
 /* Apex GP: a behind-the-car Grand Prix racer. The road is a loop of short segments, each with
    a curve and a height, projected into perspective every frame (the classic arcade road
    technique). Content is in data.js; cars, scenery and backgrounds are drawn in art.js.
-   Live race (live.js): just two real players on the host's circuit, laps and weather. */
+   Online race (party.js): up to 8 real players on the host's circuit, laps and weather, with
+   bots on the grid if the host wants them. */
 (() => {
   const W = 960, H = 540;
   const SEG = 200, ROAD = 2000, RUMBLE = 3, DRAW = 220;
@@ -412,6 +413,7 @@
       return;
     }
     raceT += dt;
+    if (netMode === 'live' && party.isHost) netCheckDone();
     updatePlayer(dt);
     for (const c of cars) if (!c.you && !c.remote) updateBot(c, dt);
     if (netMode === 'live') liveSend(dt);
@@ -486,7 +488,7 @@
 
   function finishRace() {
     state = 'finished';
-    if (netMode === 'live') live.send('fin', { t: Math.round(player.finishT * 1000) / 1000, b: player.best < Infinity ? Math.round(player.best * 1000) / 1000 : 0 });
+    if (netMode === 'live') party.send('fin', { t: Math.round(player.finishT * 1000) / 1000, b: player.best < Infinity ? Math.round(player.best * 1000) / 1000 : 0 });
     if (solo()) { Sports.sfx.good(); return; }
     const pos = position(player);
     fx.confetti(W / 2, H * 0.4, pos <= 3 ? 120 : 40, ['#1b1d22', '#f4f4f4', '#ffc53d']);
@@ -1102,13 +1104,12 @@
 
   function menu() {
     if (netMode) { netMode = null; mode = modeBeforeLive; }
-    rival = null;
-    live.leave();
+    if (party.on) party.leave(false);
     engine.stop();
     state = 'menu';
     player = null;
     build(D.CIRCUITS[mode === 'season' ? champ().round : pickCircuit]);
-    Versus.attach(duelOpts);
+    ui.show({ ...duelOpts.intro });
   }
 
   const statLine = c => `Top ${Math.round(c.top * 100)} · Accel ${Math.round(c.accel * 100)} · Grip ${Math.round(c.grip * 100)} · Tyre life ${Math.round(100 / c.wear)} · Boost ${Math.round(c.boost * 100)}`;
@@ -1149,12 +1150,17 @@
     score: () => (player ? Math.max(0, Math.round((13 - position(player)) * 100 * LV.mult)) : 0),
     intro: {
       title: 'Apex GP',
-      get html() { return `${menuHtml()}${live.html("Live race against a real player: just the two of you, on the host's circuit, laps and weather")}<p class="error" data-live-error>${liveError}</p>`; },
+      get html() {
+        return `${menuHtml()}${party.html("Online race · up to 8 players on the host's circuit, laps and weather")}
+          ${party.enabled() ? `<div class="row" style="margin-top:6px">${['Real players only', 'Fill the grid with bots'].map((l, i) => `<button class="chip" type="button" data-netbots="${i}" aria-pressed="${botFill === !!i}">${l}</button>`).join('')}</div>` : ''}
+          <p class="error" data-live-error>${liveError}</p>`;
+      },
       get button() { return mode === 'season' ? (champ().grid ? 'Start the Grand Prix' : 'Start race weekend') : mode === 'trial' ? 'Start time trial' : 'Start race'; },
       onAction: start,
       onRender: panel => {
-        live.wire(panel);
+        party.wire(panel);
         liveError = '';
+        panel.querySelectorAll('[data-netbots]').forEach(b => b.addEventListener('click', () => { botFill = b.dataset.netbots === '1'; Arcade.save('apex:netbots', botFill); menu(); }));
         const redraw = () => menu();
         panel.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; Arcade.save('apex:mode2', mode); redraw(); }));
         panel.querySelectorAll('[data-circuit]').forEach(b => b.addEventListener('click', () => { pickCircuit = +b.dataset.circuit; Arcade.save('apex:circuit', pickCircuit); redraw(); }));
@@ -1167,93 +1173,125 @@
     },
   };
 
-  // ---------- Live race (live.js) ----------
-  // Each machine drives its own car and streams where it is; the other car follows those
-  // updates. Both start on their own lights (the host picks the delay), each times its own race,
-  // and sends its finish time: the lower time wins.
+  // ---------- Online race (party.js) ----------
+  // Each machine drives its own car and streams where it is; the other cars follow those updates.
+  // Everyone starts on their own lights (the host picks the delay) and times its own race, then
+  // sends its finish time. The host's browser drives the bots and streams them, and ranks the
+  // finish times once every real player is in (or a minute after the winner).
 
-  let netMode = null, rival = null, liveError = '', sendT = 0, modeBeforeLive = mode;
-  const live = Live.create({
-    ui,
-    tag: 'apex',
-    label: 'Race',
-    title: 'The race',
-    onReady: host => { if (host) hostStart(); },
-    onEvent: onLive,
-    onState: st => { if (rival) rival.net = { ...st, at: performance.now() }; },
-    onRematch: hostStart,
-    onGone: lost => liveGone(lost),
-    onCancel: msg => { liveError = msg ? esc(msg) : ''; menu(); },
+  let netMode = null, liveError = '', sendT = 0, worldT = 0, modeBeforeLive = mode, net = null;
+  let botFill = Arcade.load('apex:netbots', true);
+  const party = Party.create({
+    ui, title: 'Apex GP', max: 8, min: 2,
+    bots: n => (botFill ? Math.max(0, 8 - n) : 0),
+    botNames: D.DRIVERS,
+    startData: () => ({ c: pickCircuit, laps: quickLaps, wet: wetPick, go: Math.round(Math.random() * 8) / 10, lv: level }),
+    onStart: m => startLive(m),
+    onState: (slot, st) => {
+      const c = netMode === 'live' && cars.find(x => x.slot === slot && x.remote && !x.netBot);
+      if (!c || !st) return;
+      c.net = { ...st, at: performance.now() };
+      if (st.k && st.k !== c.carId) setLook(c, st.k);
+    },
+    onWorld: w => {
+      if (netMode !== 'live' || party.isHost || !net || w?.id !== net.id) return;
+      for (const [slot, d, x, sp, l, fin] of w.b || []) {
+        const c = cars.find(o => o.slot === slot && o.netBot);
+        if (!c) continue;
+        c.net = { d, x, s: sp, l, at: performance.now() };
+        if (fin > 0 && !c.finished) { c.finished = true; c.finishT = fin; c.lapsDone = laps; }
+      }
+    },
+    onEvent: (from, type, d) => {
+      if (netMode !== 'live' || type !== 'fin' || !d) return;
+      const c = cars.find(o => o.slot === from && o.remote && !o.netBot);
+      if (!c || c.finished) return;
+      c.finished = true;
+      c.finishT = Math.max(0, +d.t || 0);
+      if (+d.b > 0) c.best = +d.b;
+      c.lapsDone = laps;
+      if (state === 'racing') Sports.sting(`${c.name} finished`, `${fmt(c.finishT)} · P${position(c)}`, c.team.color, 1.8);
+    },
+    onLeft: (slot, name) => {
+      const c = netMode === 'live' && cars.find(o => o.slot === slot && o.remote && !o.netBot);
+      if (!c) return;
+      c.out = true; c.outAt = ++outCount; c.left = true;
+      if (state === 'racing') Sports.sting(`${c.name} left`, '', c.team.color, 1.4);
+    },
+    onHost: () => {
+      // The old host left mid-race: drive the bots from where they are.
+      for (const c of cars) if (c.netBot) {
+        c.netBot = false; c.remote = false;
+        if (c.net) { c.dist = c.net.d; c.speed = c.net.s; c.lapsDone = c.net.l | 0; }
+        c.lapStart = raceT;
+      }
+    },
+    onEnd: () => { engine.stop(); Arcade.countPlay(); Arcade.flag('online-match'); },
+    onRoom: () => { engine.stop(); state = 'menu'; player = null; netMode = null; mode = modeBeforeLive; build(D.CIRCUITS[pickCircuit]); },
+    onExit: msg => { liveError = msg ? esc(msg) : ''; menu(); },
   });
 
-  function hostStart() {
-    const o = { c: pickCircuit, laps: quickLaps, wet: wetPick, go: Math.round(Math.random() * 8) / 10, car: carPick };
-    live.send('start', o);
-    startLive(o);
+  function setLook(c, id) {
+    const k = carById(id);
+    if (!k) return;
+    c.carId = id;
+    c.team = { ...c.team, name: k.name, color: k.color, dark: k.dark, style: k.style };
   }
 
-  function rivalCar(id) {
-    const c = carById(id);
-    rival.team = { ...D.TEAMS[1], name: c.name, color: c.color, dark: c.dark, style: c.style };
-  }
-
-  function startLive(o) {
+  function startLive(m) {
+    const o = m.data || {};
     if (!netMode) modeBeforeLive = mode;
     netMode = 'live';
     mode = 'race';
     session = 'race';
     build(D.CIRCUITS[o.c | 0] || D.CIRCUITS[0]);
-    LV = D.LEVELS[level];
+    LV = D.LEVELS[clamp(o.lv | 0, 0, D.LEVELS.length - 1)] || D.LEVELS[level];
     wet = !!o.wet;
     car = carUnlocked(carById(carPick)) ? carById(carPick) : D.CARS[0];
     laps = clamp(o.laps | 0, 1, 8);
-    player = makeCar(D.TEAMS[0], 0);
-    rival = makeCar(D.TEAMS[1], 1, 1);
-    rival.remote = true;
-    rival.name = live.them;
-    rival.net = null;
-    rivalCar(o.car);
-    cars = [player, rival];
-    // Side by side on the front row: the host on the left.
-    player.grid = live.host ? 1 : 2;
-    rival.grid = live.host ? 2 : 1;
-    for (const c of cars) { c.dist = -SEG * 2.2; c.x = c.lane = c.grid === 1 ? -0.45 : 0.45; }
+    net = { id: m.id, firstFin: 0, ended: false };
+    const host = party.isHost;
+    cars = m.roster.slice(0, 12).map((r, i) => {
+      if (r.slot === m.me) { const c = makeCar(D.TEAMS[0], 0); c.slot = r.slot; return c; }
+      const c = makeCar(D.TEAMS[1 + (i % (D.TEAMS.length - 1))], 1 + (i % (D.TEAMS.length - 1)));
+      c.slot = r.slot;
+      c.name = r.name;
+      if (!r.bot) { c.remote = true; c.net = null; }
+      else if (!host) { c.remote = true; c.netBot = true; c.net = null; }
+      return c;
+    });
+    player = cars.find(c => c.you);
+    // The grid follows the room's order; humans first, so they share the front rows.
+    cars.forEach((c, i) => {
+      c.grid = i + 1;
+      c.dist = -(i + 1) * SEG * 2.2;
+      c.x = c.lane = i % 2 ? 0.45 : -0.45;
+    });
     fx.clear();
     Sports.clearSting();
     results = null;
-    raceT = 0; lightsT = 0; finishT = 0; elimDone = 0; outCount = 0; sendT = 0;
+    raceT = 0; lightsT = 0; finishT = 0; elimDone = 0; outCount = 0; sendT = 0; worldT = 0;
     goDelay = clamp(+o.go || 0, 0, 0.8);
     skyOff = farOff = midOff = 0;
     state = 'lights';
     engine.start();
     ui.hide();
-    liveSting();
-  }
-  const liveSting = () => Sports.sting(`Live race vs ${rival.name}`, `${circuit.name} · ${laps} lap${laps === 1 ? '' : 's'}${wet ? ' · wet' : ''}`, '#ffc53d', 2.6);
-
-  function onLive(name, d) {
-    if (name === 'hello') {
-      // The host starts before the guest's hello lands, so name them once it does.
-      if (rival && netMode === 'live') { rival.name = live.them; if (state === 'lights') liveSting(); }
-      return;
-    }
-    if (name === 'start' && !live.host) { startLive(d || {}); live.send('car', { car: car.id }); return; }
-    if (!rival || netMode !== 'live') return;
-    if (name === 'car') rivalCar(d?.car);
-    else if (name === 'fin' && !rival.finished) {
-      rival.finished = true;
-      rival.finishT = Math.max(0, +d?.t || 0);
-      if (+d?.b > 0) rival.best = +d.b;
-      rival.lapsDone = laps;
-      if (state === 'racing') Sports.sting(`${rival.name} finished`, fmt(rival.finishT), rival.team.color, 1.8);
-    }
+    const humans = m.roster.filter(r => !r.bot).length;
+    Sports.sting(`Online race · ${humans} driver${humans === 1 ? '' : 's'}`, `${circuit.name} · ${laps} lap${laps === 1 ? '' : 's'}${wet ? ' · wet' : ''} · starting P${player.grid}`, '#ffc53d', 2.6);
   }
 
   function liveSend(dt) {
     sendT -= dt;
-    if (sendT > 0) return;
-    sendT = 0.05;
-    live.state({ d: Math.round(player.dist), x: Math.round(player.x * 1000) / 1000, s: Math.round(player.speed), l: player.lapsDone, b: player.boosting ? 1 : 0, p: player.pitT > 0 ? 1 : 0 });
+    if (sendT <= 0) {
+      sendT = 0.05;
+      party.state({ d: Math.round(player.dist), x: Math.round(player.x * 1000) / 1000, s: Math.round(player.speed), l: player.lapsDone, b: player.boosting ? 1 : 0, p: player.pitT > 0 ? 1 : 0, k: car.id });
+    }
+    if (!party.isHost) return;
+    worldT -= dt;
+    if (worldT > 0) return;
+    worldT = 0.1;
+    const bots = cars.filter(c => !c.you && !c.remote);
+    if (bots.length) party.world({ id: net.id, b: bots.map(c => [c.slot, Math.round(c.dist), Math.round(c.x * 1000) / 1000, Math.round(c.speed), c.lapsDone, c.finished ? Math.round(c.finishT * 1000) / 1000 : 0]) });
   }
 
   function liveFollow(c, dt) {
@@ -1270,66 +1308,62 @@
     c.pitT = st.p ? 1 : 0;
   }
 
+  // Host: is everyone in? Then rank the finish times for the whole room.
+  function netCheckDone() {
+    if (!net || net.ended) return;
+    const running = cars.filter(c => !c.out);
+    const humans = running.filter(c => c.you || (c.remote && !c.netBot));
+    if (!net.firstFin && running.some(c => c.finished)) net.firstFin = performance.now();
+    const timeUp = net.firstFin && performance.now() - net.firstFin > 60000;
+    if (!humans.every(c => c.finished) && !timeUp) return;
+    // Give the bots still on track a few seconds to come home.
+    net.humansDone ||= performance.now();
+    if (!timeUp && running.some(c => !c.finished) && performance.now() - net.humansDone < 10000) return;
+    net.ended = true;
+    const order = ranking();
+    const lead = order[0];
+    party.end({
+      title: `${lead.you ? Arcade.profile().name : lead.name} wins! 🏁`,
+      line: `${circuit.name} · ${laps} lap${laps === 1 ? '' : 's'}${wet ? ' · wet' : ''}`,
+      rows: order.map((c, i) => ({
+        name: `${c.you ? Arcade.profile().name : c.name}${!c.you && !c.remote || c.netBot ? ' (bot)' : ''}`,
+        text: c.left ? 'left' : c.finished ? (i === 0 ? fmt(c.finishT) : `+${(c.finishT - lead.finishT).toFixed(2)}s`) : (c.remote && !c.netBot ? `lap ${Math.min(laps, c.lapsDone + 1)} · DNF` : `lap ${Math.min(laps, c.lapsDone + 1)} · still racing`),
+        win: i === 0,
+      })),
+    });
+  }
+
   function livePause() {
     if (state !== 'racing' && state !== 'lights') return;
     ui.show({
       title: 'Menu',
       html: `<p>The race keeps going while this is open.</p><p>${esc(circuit.name)} · lap ${Math.min(laps, player.lapsDone + 1)} of ${laps} · P${position(player)}</p>
-        <div class="menu"><button class="btn secondary" type="button" data-quit>Leave the race (counts as a loss)</button></div>`,
+        <div class="menu"><button class="btn secondary" type="button" data-quit>Leave the race</button></div>`,
       button: 'Back to the race',
       onAction: () => ui.hide(),
-      onRender: panel => panel.querySelector('[data-quit]').addEventListener('click', () => { Relay.result('l'); menu(); }),
+      onRender: panel => panel.querySelector('[data-quit]').addEventListener('click', () => party.leave()),
     });
   }
 
+  // Our own race is done: wait for the host's results for the room.
   function liveResults() {
     results = true;
-    engine.stop();
-    const mine = player.finishT, theirs = rival.finished ? rival.finishT : null;
-    const draw = theirs !== null && Math.abs(mine - theirs) < 0.005;
-    const won = !draw && (theirs === null || mine < theirs);
-    Arcade.countPlay();
-    Arcade.flag('online-match');
-    Relay.result(draw ? 'd' : won ? 'w' : 'l');
-    if (won) Arcade.flag('apex-gp-online-win');
-    if (won && wet) Arcade.flag('apex-gp-wet');
-    const them = esc(rival.name);
-    const vs = theirs === null ? `${them} is still racing` : `${them}: ${fmt(theirs)}${draw ? '' : ` (${won ? '+' : '−'}${Math.abs(theirs - mine).toFixed(2)}s)`}`;
+    const pos = position(player);
+    if (pos === 1 && cars.some(c => c.remote && !c.netBot)) Arcade.flag('apex-gp-online-win');
+    if (pos === 1 && wet) Arcade.flag('apex-gp-wet');
     ui.show({
-      title: draw ? 'Dead heat!' : won ? 'You win! 🏁' : `${them} wins`,
-      html: `<p class="big">${fmt(mine)}</p><p>${vs}</p>
-        <p class="muted-note">${esc(circuit.name)} · ${laps} lap${laps === 1 ? '' : 's'}${wet ? ' · wet' : ''} · your best lap ${player.best < Infinity ? fmt(player.best) : '—'}</p>
-        <div class="menu"><button class="btn secondary" type="button" data-leave>Leave</button></div>${live.waitNote}`,
-      button: 'Rematch',
-      onAction: () => live.rematch(),
-      onRender: panel => panel.querySelector('[data-leave]').addEventListener('click', () => menu()),
+      title: `You finished P${pos}`,
+      html: `<p class="big">${fmt(player.finishT)}</p>
+        <p class="muted-note">${esc(circuit.name)} · best lap ${player.best < Infinity ? fmt(player.best) : '—'}</p>
+        <p>Waiting for the other drivers to finish…</p>
+        <div class="menu"><button class="btn secondary" type="button" data-leave>Leave room</button></div>`,
+      button: null,
+      onRender: panel => panel.querySelector('[data-leave]').addEventListener('click', () => party.leave()),
     });
   }
 
-  function liveGone(lost) {
-    const name = rival?.name || 'Your opponent';
-    const racing = netMode === 'live' && player && !results && state !== 'menu';
-    if (racing) {
-      results = true;
-      engine.stop();
-      state = 'finished';
-      if (lost) return ui.show({ title: 'Connection lost', html: "<p>Lost the connection to the game server, so this race doesn't count.</p>", button: 'Back to menu', onAction: () => menu() });
-      Arcade.countPlay();
-      Arcade.flag('online-match');
-      Arcade.flag('apex-gp-online-win');
-      Relay.result('w');
-      return ui.show({ title: `${esc(name)} left`, html: '<p>You win by forfeit.</p>', button: 'Back to menu', onAction: () => menu() });
-    }
-    if (netMode === 'live' && results) {
-      const w = document.querySelector('[data-live-wait]');
-      if (w) { w.textContent = `${name} left.`; return; }
-    }
-    liveError = lost ? 'Lost the connection to the game server.' : `${esc(name)} left.`;
-    menu();
-  }
-
-  const liveInvite = Live.invite('apex');
+  Arcade.setScoreSource?.(duelOpts.score);
   menu();
-  if (liveInvite) live.connect('public', liveInvite);
+  party.autoJoin();
   requestAnimationFrame(frame);
 })();

@@ -1197,7 +1197,7 @@
     const itemKey = roll ? 'roll' + Math.floor(me.rollT * 12) : me.item || '';
     const list = [...karts].sort((a, b) => (netMode === 'pub' ? b.kos - a.kos : (a.out - b.out) || b.shields - a.shields || b.kos - a.kos));
     const boardKey = list.map(k => `${k.name}${k.shields}${k.out}${k.kos}`).join('|');
-    const clock = netMode === 'pub' ? `${pub ? pub.lobby.names.size : 1} online` : state === 'count' ? fmtClock(MATCH_TIME) : fmtClock(matchT);
+    const clock = netMode === 'pub' ? `${pub?.lobby.code ? `${pub.lobby.code} · ` : ''}${pub ? pub.lobby.names.size : 1} online` : state === 'count' ? fmtClock(MATCH_TIME) : fmtClock(matchT);
     const key = [me.shields, me.kos, itemKey, boardKey, clock, feed.map(f => f.text).join('/')].join('#');
     $('kk-spd').textContent = Math.round(Math.hypot(me.vx, me.vz) * 3.6);
     const dr = $('kk-drift');
@@ -1356,7 +1356,8 @@
       <div class="kk-items">${ITEM_IDS.map(id => `<div title="${ITEMS[id].desc}"><b>${ITEMS[id].icon} ${ITEMS[id].name}</b>${ITEMS[id].desc}</div>`).join('')}</div>
       ${pick(ARENAS, prefs.arena, 'arena', 'Arena')}${pick(DIFFS, prefs.diff, 'diff', 'Bots')}
       <p class="kk-label">Your kart</p><div class="kk-colors">${COLORS.map((c, i) => `<button type="button" data-color="${i}" class="${i === prefs.color ? 'on' : ''}" style="background:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
-      ${typeof PublicLobby !== "undefined" && PublicLobby.enabled ? `<div class="menu" style="margin-top:4px"><button class="btn secondary" type="button" data-pub>Join a public lobby <small style="font-weight:400;opacity:.8">· endless battle with real players</small></button></div><p class="error">${pubError}</p>` : ''}`;
+      ${typeof PublicLobby !== "undefined" && PublicLobby.enabled ? `<div class="menu" style="margin-top:4px"><button class="btn secondary" type="button" data-pub>Join a public lobby <small style="font-weight:400;opacity:.8">· endless battle with real players</small></button>
+        <div class="row"><button class="btn secondary" type="button" data-room>Create private room</button><input class="field" data-code maxlength="4" placeholder="CODE" autocomplete="off" aria-label="Room code"><button class="btn secondary" type="button" data-join>Join</button></div></div><p class="error">${pubError}</p>` : ''}`;
   }
   function showMenu() {
     state = 'menu';
@@ -1370,7 +1371,11 @@
       title: '', html: menuHtml(), button: 'Start battle', onAction: startSolo,
       onRender: p => {
         p.querySelector('h2')?.remove();
-        p.querySelector('[data-pub]')?.addEventListener('click', joinPub);
+        p.querySelector('[data-pub]')?.addEventListener('click', () => joinPub());
+        p.querySelector('[data-room]')?.addEventListener('click', () => joinPub({ create: true }));
+        const code = p.querySelector('[data-code]');
+        p.querySelector('[data-join]')?.addEventListener('click', () => joinPub({ room: code.value }));
+        code?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') joinPub({ room: code.value }); });
         p.querySelectorAll('[data-arena]').forEach(b => b.addEventListener('click', () => { prefs.arena = +b.dataset.arena; savePrefs(); showMenu(); }));
         p.querySelectorAll('[data-diff]').forEach(b => b.addEventListener('click', () => { prefs.diff = +b.dataset.diff; savePrefs(); showMenu(); }));
         p.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => { prefs.color = +b.dataset.color; savePrefs(); showMenu(); }));
@@ -1387,12 +1392,16 @@
   const pubAuth = () => netMode === 'pub' && !!pub && pub.lobby.isAuthority;
   const okNum = (...v) => v.every(n => typeof n === 'number' && isFinite(n) && Math.abs(n) < 500);
 
-  async function joinPub() {
+  // opts: { create: true } makes a private room with a fresh code; { room: 'ABCD' } joins one.
+  async function joinPub(opts = {}) {
     leavePub();
     const token = ++pubToken;
-    ui.show({ title: 'Joining a public lobby…', html: Relay.CONNECTING, button: 'Cancel', onAction: () => { pubToken++; showMenu(); }, onRender: Relay.ticker });
+    let room = opts.room ? String(opts.room).trim().toUpperCase() : '';
+    if (opts.room !== undefined && !/^[A-Z]{4}$/.test(room)) { pubError = 'Room codes are 4 letters.'; return showMenu(); }
+    ui.show({ title: opts.create ? 'Opening a private room…' : room ? `Joining room ${room}…` : 'Joining a public lobby…', html: Relay.CONNECTING, button: 'Cancel', onAction: () => { pubToken++; showMenu(); }, onRender: Relay.ticker });
     try {
-      const lobby = await PublicLobby.join(ID, {
+      const join = extra => PublicLobby.join(ID, { ...extra, ...hooks });
+      const hooks = {
         color: COLORS[prefs.color] || COLORS[0],
         onJoined: d => { if (pub) { addPeer(d.slot, d.name); addFeed(`${d.name} joined`); balanceBots(); } },
         onLeft: d => { if (pub) { removeNid('p' + d.slot); if (d.name) addFeed(`${d.name} left`); balanceBots(); } },
@@ -1401,7 +1410,23 @@
         onWorld: w => { if (pub && !pub.lobby.isAuthority) applyWorld(w); },
         onEvent: (from, type, d) => { if (pub) pubEvent(from, type, d); },
         onClosed: () => { if (pub) { pubError = 'Lost the connection to the game server.'; showMenu(); } },
-      });
+      };
+      let lobby = null;
+      if (opts.create) {
+        const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        for (let i = 0; i < 6 && !lobby; i++) {
+          const c = Array.from({ length: 4 }, () => L[Math.floor(Math.random() * L.length)]).join('');
+          try { lobby = await join({ room: c, create: true }); } catch (e) { if (e.message !== 'taken') throw e; }
+        }
+        if (!lobby) throw new Error("Couldn't open a room. Try again.");
+      } else if (opts.link) {
+        // A challenge link: whoever gets there first opens the room.
+        for (let i = 0; i < 3 && !lobby; i++) {
+          try { lobby = await join({ room }); }
+          catch (e) { if (e.message !== 'No room with that code.') throw e; try { lobby = await join({ room, create: true }); } catch (e2) { if (e2.message !== 'taken') throw e2; } }
+        }
+        if (!lobby) throw new Error("Couldn't open that room.");
+      } else lobby = await join(room ? { room } : {});
       if (token !== pubToken) return lobby.leave();
       startPub(lobby);
     } catch (e) {
@@ -1427,7 +1452,8 @@
     me.inv = 2;
     state = 'play';
     hudEl.hidden = false;
-    banner('PUBLIC LOBBY', 'Endless battle · knockouts count', 2200);
+    if (lobby.code) { banner(`ROOM ${lobby.code}`, 'Share the code · friends drop in any time', 4000); addFeed(`Room code: ${lobby.code}`); }
+    else banner('PUBLIC LOBBY', 'Endless battle · knockouts count', 2200);
     Arcade.countPlay();
     ui.hide();
   }
@@ -1624,6 +1650,8 @@
   arena = ARENAS[prefs.arena] || ARENAS[0];
   buildArena();
   showMenu();
+  // A ?party=CODE invite link drops straight into that room.
+  { const q = new URLSearchParams(location.search), c = q.get('party'); if (c && typeof PublicLobby !== 'undefined' && PublicLobby.enabled) { history.replaceState(null, '', location.pathname); joinPub({ room: c, link: true }); } }
   requestAnimationFrame(frame);
 
   // For automated checks (tools/smoke3d).

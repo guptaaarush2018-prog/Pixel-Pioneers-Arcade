@@ -1,16 +1,20 @@
-/* Public lobbies: drop-in rooms of up to 8-10 real players per game, on the relay's arcade hub
+/* Public lobbies and private rooms: drop-in rooms of up to 8-10 real players per game, on the relay's arcade hub
    (arcadehub.js in the Stickman Battles repo). The server only knows who is in which lobby. One
    player's browser, the "authority", runs the shared world (bots, a boss) and streams it; every
    player streams their own state. If the authority leaves, the server picks the next player and
    tells everyone (onAuthority), and that browser takes over the world from the last snapshot.
 
      const lobby = await PublicLobby.join('tankfield', {
+       queue, max,            optional: a separate public queue per mode; a smaller room
+       room, create,          optional: a 4-letter private room code (create: true opens it)
        onWelcome({ slot, lobby, roster, authority, age }),  seated (age: ms since the lobby opened)
        onJoined({ slot, name }), onLeft({ slot }), onAuthority(slot),
        onState(slot, s), onWorld(w), onEvent(from, type, data),
        onClosed() })                                         connection lost
      lobby.state(s)   lobby.world(w)   lobby.send(type, data, to)   (to: slot, 'auth' or omitted)
      lobby.leave()    lobby.slot   lobby.isAuthority   lobby.names   lobby.clock()  (ms since the lobby opened)
+     lobby.lock(on)   authority only: keep strangers out of a public lobby (a round under way)
+     lobby.code       the private room's code ('' in a public lobby)   lobby.max  seats in the room
      PublicLobby.count(game) -> Promise<number | null>   players in that game's lobbies right now */
 const PublicLobby = (() => {
   const enabled = typeof Relay !== 'undefined' && Relay.enabled;
@@ -39,7 +43,7 @@ const PublicLobby = (() => {
   async function join(game, h) {
     if (!enabled) throw new Error('Online play is off.');
     await Relay.wake();
-    let me = -1, auth = -1, born = 0;
+    let me = -1, auth = -1, born = 0, code = '', max = 0;
     const names = new Map();
     let conn;
     const welcomed = new Promise((resolve, reject) => {
@@ -47,11 +51,12 @@ const PublicLobby = (() => {
         if (ev === '__closed') return h.onClosed?.();
         if (ev === 'arc:welcome') {
           me = d.slot; auth = d.authority; born = performance.now() - (d.age || 0);
+          code = d.code || ''; max = d.max | 0;
           for (const p of d.roster || []) names.set(p.slot, p.name);
           h.onWelcome?.(d);
           return resolve();
         }
-        if (ev === 'arc:fail') return reject(new Error(d?.reason || "Couldn't join a lobby."));
+        if (ev === 'arc:fail') { conn.close(); return reject(new Error(d?.reason || "Couldn't join a lobby.")); }
         if (me < 0) { if (ev === 'arc:authority') auth = d.slot; return; }
         if (ev === 'arc:joined') { names.set(d.slot, d.name); h.onJoined?.(d); }
         else if (ev === 'arc:left') { const name = names.get(d.slot); names.delete(d.slot); h.onLeft?.({ ...d, name }); }
@@ -60,22 +65,30 @@ const PublicLobby = (() => {
         else if (ev === 'arc:world') h.onWorld?.(d);
         else if (ev === 'arc:ev') h.onEvent?.(d.from, d.type, d.data);
       });
-      conn.ready.then(() => conn.emit('arc:join', { game, name: Arcade.profile().name, color: h.color })).catch(reject);
+      const hello = { game, name: Arcade.profile().name, color: h.color };
+      if (h.queue) hello.queue = h.queue;
+      if (h.max) hello.max = h.max;
+      if (h.room) { hello.room = h.room; if (h.create) hello.create = true; }
+      conn.ready.then(() => conn.emit('arc:join', hello)).catch(reject);
       // A server without public lobbies never answers the join.
       setTimeout(() => { if (me < 0) { conn.close(); reject(new Error("Public lobbies aren't available on the game server yet.")); } }, 15000);
     });
     await welcomed;
-    addEventListener('pagehide', () => conn.emit('arc:leave'));
+    const bye = () => conn.emit('arc:leave');
+    addEventListener('pagehide', bye);
     return {
       get slot() { return me; },
       get isAuthority() { return me >= 0 && me === auth; },
       get authority() { return auth; },
       names,
+      get code() { return code; },
+      get max() { return max; },
       clock: () => performance.now() - born,
+      lock: on => conn.emit('arc:lock', !!on),
       state: s => conn.emit('arc:state', s),
       world: w => conn.emit('arc:world', w),
       send: (type, data, to) => conn.emit('arc:ev', { type, data, to }),
-      leave() { conn.emit('arc:leave'); conn.close(); },
+      leave() { removeEventListener('pagehide', bye); conn.emit('arc:leave'); conn.close(); },
     };
   }
 

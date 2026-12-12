@@ -6,7 +6,11 @@
    Performance notes (school laptops): pixel ratio capped and lowered automatically if frames run
    long; every static platform of a stage is merged into a few meshes with baked shading (unlit
    materials); repeated things (moving tiles, spinners, stars, flags, decor, clouds) are
-   InstancedMeshes; shadows are a blob decal plus baked vertex shading, no shadow maps. */
+   InstancedMeshes; shadows are a blob decal plus baked vertex shading, no shadow maps.
+
+   Race rooms (party.js): up to 8 players run the same stage from the same countdown and see each
+   other live as coloured runners. Everyone gets the Cloud Boots for the race. Each player times
+   their own run; the host ranks the finish times. */
 (() => {
   const { PHYS, WORLDS, STAGE_LIST, SKINS } = SKY;
   const $ = id => document.getElementById(id);
@@ -21,7 +25,7 @@
   const starCount = id => { const m = stageRec(id)?.mask || 0; return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1); };
   const totalStars = () => STAGE_LIST.reduce((a, s) => a + starCount(s.id), 0);
   const isCleared = id => !!stageRec(id)?.best;
-  const hasDJ = () => isCleared('1-4');
+  const hasDJ = () => isCleared('1-4') || !!race;
   const isUnlocked = i => i === 0 || isCleared(STAGE_LIST[i - 1].id);
   // Per-stage score: 1,000 for a clear, 500 per star, and a time bonus that grows the further
   // under par (×1.5) your best time is.
@@ -785,7 +789,7 @@
       jumpHeld = true;
     }
     if (MOVE_KEYS[e.code]) startTimer();
-    if (e.code === 'KeyR' && !e.repeat) startStage(stageIdx, false);
+    if (e.code === 'KeyR' && !e.repeat && !race) startStage(stageIdx, false);
     if (e.code === 'KeyG' && !e.repeat) { save.ghost = !save.ghost; persist(); if (save.ghost && !ghostData) { ghostData = loadGhost(stage.id); ghostLen = ghostData ? ghostData.length / 4 : 0; } hint(save.ghost ? 'Ghost on' : 'Ghost off'); }
     keys[e.code] = true;
   });
@@ -793,7 +797,7 @@
     keys[e.code] = false;
     if (e.code === 'Space') jumpHeld = false;
   });
-  function startTimer() { if (state === 'playing' && !timing) timing = true; }
+  function startTimer() { if (state === 'playing' && !timing && !race) timing = true; }
   Arcade.onBlur(() => { if (state === 'playing') pause(); for (const k in keys) keys[k] = false; jumpHeld = false; stick.x = stick.y = 0; });
 
   // Mouse: click to lock the pointer for mouse-look; dragging also works without the lock.
@@ -1107,6 +1111,7 @@
   };
   function finishStage() {
     if (state !== 'playing') return;
+    if (race) return raceFinish();
     state = 'done';
     const t = stageTime;
     chainTotal += t;
@@ -1409,6 +1414,7 @@
       let n = 0;
       while (acc >= STEP && n < 12) { physicsStep(STEP); acc -= STEP; n++; }
       if (n === 12) acc = 0;
+      if (race) raceTick(dt);
       if (state === 'playing' && timing) stageTime += dt;
       if (state === 'dead') { deadT += dt; if (deadT > 0.75) respawn(); }
       record(dt);
@@ -1434,6 +1440,170 @@
   // ---------- Menus ----------
   const ui = Arcade.overlay($('overlay'));
   const overlayEl = $('overlay');
+
+  // ---------- Race rooms (party.js) ----------
+  // race: { id, countT, others: Map slot -> runner, firstFin, ended, sendT }
+  let race = null;
+  const RUN_COLORS = [0x4fc3ff, 0xff5a5f, 0x7ed957, 0xc77dff, 0xff7ae0, 0x2ee6c8, 0xffb02e, 0xf4f4f4];
+  let raceStage = Arcade.load('skyobby:race', -1);
+  const party = Party.create({
+    ui, title: 'Skyhop Trials', max: 8, min: 2,
+    startData: () => ({ stage: raceStage >= 0 && raceStage < STAGE_LIST.length ? raceStage : Math.floor(Math.random() * 12) }),
+    options: {
+      html: () => `<p class="muted-note" style="margin:4px 0">Course</p><select class="field" data-race-stage style="width:100%">
+        <option value="-1">Random (worlds 1 to 3)</option>${STAGE_LIST.map((st, i) => `<option value="${i}" ${i === raceStage ? 'selected' : ''}>${st.id} · ${st.name}</option>`).join('')}</select>`,
+      label: () => (raceStage >= 0 && STAGE_LIST[raceStage] ? `Course: ${STAGE_LIST[raceStage].id} · ${STAGE_LIST[raceStage].name}` : 'Course: random'),
+      wire: (el, say) => el?.querySelector('[data-race-stage]')?.addEventListener('change', e => {
+        raceStage = +e.target.value; Arcade.save('skyobby:race', raceStage);
+        say(party ? (raceStage >= 0 ? `Course: ${STAGE_LIST[raceStage].id} · ${STAGE_LIST[raceStage].name}` : 'Course: random') : '');
+      }),
+    },
+    onStart: m => raceStart(m),
+    onState: (slot, st) => {
+      const o = race?.others.get(slot);
+      if (!o || !st) return;
+      o.tx = +st.x || 0; o.ty = +st.y || 0; o.tz = +st.z || 0; o.tyaw = +st.r || 0;
+      if (!o.seen) { o.seen = true; o.g.position.set(o.tx, o.ty, o.tz); }
+    },
+    onEvent: (from, type, d) => {
+      const o = race?.others.get(from);
+      if (!o || type !== 'fin' || o.fin) return;
+      o.fin = Math.max(0.01, +d?.t || 0);
+      hint(`${o.name} finished · ${fmt(o.fin)}`);
+      if (party.isHost) raceCheck();
+    },
+    onLeft: slot => {
+      const o = race?.others.get(slot);
+      if (!o) return;
+      o.left = true; o.g.visible = false;
+      hint(`${o.name} left`);
+      if (party.isHost) raceCheck();
+    },
+    onHost: () => raceCheck(),
+    onEnd: () => {
+      if (race) race.over = true;
+      $('so-hud').hidden = true;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      if (state === 'playing' || state === 'dead') state = 'done';
+      Arcade.countPlay();
+      Arcade.flag('online-match');
+    },
+    onRoom: () => { raceClear(); state = 'menu'; menuBackdrop(); },
+    onExit: () => showMenu(),
+  });
+
+  function runnerMesh(color, name) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.85 });
+    const t = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.55, 3, 8), mat); t.position.y = 0.82; g.add(t);
+    const v = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.32, 3, 6), darkMat);
+    v.rotation.z = PI / 2; v.position.set(0, 1.05, 0.36); v.scale.set(1, 1, 0.7); g.add(v);
+    const tex = canvasTex(256, 64, (c, w, h) => {
+      c.font = 'bold 28px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 6; c.strokeStyle = 'rgba(0,0,0,.6)'; c.strokeText(name, w / 2, h / 2);
+      c.fillStyle = '#' + color.toString(16).padStart(6, '0'); c.fillText(name, w / 2, h / 2);
+    }, false);
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    label.scale.set(2.6, 0.65, 1); label.position.y = 2.2; g.add(label);
+    scene.add(g);
+    return g;
+  }
+
+  function raceClear() {
+    if (!race) return;
+    for (const o of race.others.values()) scene.remove(o.g);
+    race = null;
+  }
+
+  function raceStart(m) {
+    raceClear();
+    race = { id: m.id, countT: 3.5, others: new Map(), firstFin: 0, ended: false, over: false, sendT: 0, mine: 0, names: new Map() };
+    m.roster.forEach((r, i) => {
+      race.names.set(r.slot, r.name);
+      if (r.slot === m.me || r.bot) return;
+      race.others.set(r.slot, { name: r.name, g: runnerMesh(RUN_COLORS[i % RUN_COLORS.length], r.name), fin: 0, left: false });
+    });
+    startStage(clamp(m.data?.stage | 0, 0, STAGE_LIST.length - 1));
+    ghostData = null; ghostLen = 0; ghost.visible = false;
+    banner('Get ready…', `${stage.id} · ${stage.name} · race of ${m.roster.length}`, 2400);
+    if (!('ontouchstart' in window)) { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); }
+  }
+
+  function raceTick(dt) {
+    if (race.countT > 0) {
+      const before = Math.ceil(race.countT);
+      race.countT -= dt;
+      // Held at the start line until GO.
+      P.x = spawn.x; P.z = spawn.z; P.vx = P.vz = 0; if (P.y < spawn.y) P.y = spawn.y + 0.05;
+      if (Math.ceil(race.countT) !== before && race.countT > 0) { banner(String(Math.ceil(race.countT)), 'Race!', 700); sfx.star?.(); }
+      if (race.countT <= 0) { timing = true; banner('GO!', '', 700); sfx.win?.(); }
+    }
+    for (const o of race.others.values()) {
+      if (o.left || o.tx == null) continue;
+      const k = Math.min(1, dt * 12);
+      o.g.position.x += (o.tx - o.g.position.x) * k; o.g.position.y += (o.ty - o.g.position.y) * k; o.g.position.z += (o.tz - o.g.position.z) * k;
+      let d = o.tyaw - o.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+      o.g.rotation.y += d * k;
+    }
+    race.sendT -= dt;
+    if (race.sendT <= 0 && !race.mine) {
+      race.sendT = 1 / 12;
+      party.state({ x: Math.round(P.x * 100) / 100, y: Math.round(P.y * 100) / 100, z: Math.round(P.z * 100) / 100, r: Math.round(P.yaw * 100) / 100 });
+    }
+    if (party.isHost) raceCheck();
+  }
+
+  function raceFinish() {
+    state = 'done';
+    race.mine = Math.max(0.01, stageTime);
+    party.send('fin', { t: Math.round(race.mine * 1000) / 1000 });
+    sfx.win();
+    burst(P.x, P.y + 1.5, P.z, W.accent, 80, 9, 0.8, 1.2);
+    const ahead = [...race.others.values()].filter(o => o.fin && o.fin < race.mine).length;
+    banner(`Finished ${['1st', '2nd', '3rd'][ahead] || `${ahead + 1}th`} so far!`, fmt(race.mine), 1800);
+    if (ahead === 0) Arcade.flag('sky-obby-clear');
+    // A real clear: it counts for the stage's best and stars.
+    const id = stage.id, prev = stageRec(id) || {};
+    save.stages[id] = { best: !prev.best || race.mine < prev.best ? Math.round(race.mine * 100) / 100 : prev.best, mask: (prev.mask || 0) | runMask, deaths: Math.min(prev.deaths ?? 999, deaths) };
+    persist();
+    setTimeout(() => {
+      if (!race || race.over) return;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      ui.show({ title: `You finished · ${fmt(race.mine)}`, html: '<p>Waiting for the other racers…</p><div class="so-row"><button class="btn secondary" type="button" data-leave-race>Leave room</button></div>', button: null, onRender: p => p.querySelector('[data-leave-race]').addEventListener('click', () => party.leave()) });
+    }, 1500);
+    if (party.isHost) raceCheck();
+  }
+
+  // Host: everyone in (or 90 s after the first finisher, or 6 minutes in all)? Rank the times.
+  function raceCheck() {
+    if (!race || race.ended || !party.isHost || race.countT > 0) return;
+    const now = performance.now();
+    const times = [race.mine, ...[...race.others.values()].filter(o => !o.left).map(o => o.fin)];
+    if (!race.firstFin && times.some(t => t > 0)) race.firstFin = now;
+    race.startAt ||= now;
+    const allIn = times.every(t => t > 0);
+    if (!allIn && !(race.firstFin && now - race.firstFin > 90000) && now - race.startAt < 360000) return;
+    race.ended = true;
+    const rows = [{ name: Arcade.profile().name, t: race.mine }, ...[...race.others.values()].map(o => ({ name: o.name, t: o.fin, left: o.left }))]
+      .sort((a, b) => (a.t > 0) !== (b.t > 0) ? (a.t > 0 ? -1 : 1) : a.t - b.t);
+    party.end({
+      title: rows[0].t > 0 ? `${rows[0].name} wins the race! 🏁` : 'Nobody made it!',
+      line: `${stage.id} · ${stage.name}`,
+      rows: rows.map((r, i) => ({ name: r.name, text: r.t > 0 ? fmt(r.t) : r.left ? 'left' : 'did not finish', win: i === 0 && r.t > 0 })),
+    });
+  }
+
+  function racePause() {
+    if (!overlayEl.hidden) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    ui.show({
+      title: 'Race still going!',
+      html: `<p>${stage.id} · ${stage.name} · ${fmt(stageTime)}</p><div class="so-row"><button class="btn secondary" type="button" data-leave-race>Leave room</button></div>`,
+      button: 'Back to the race',
+      onAction: () => { ui.hide(); const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}); },
+      onRender: p => p.querySelector('[data-leave-race]').addEventListener('click', () => party.leave()),
+    });
+  }
   const skinSvg = s => `<svg viewBox="0 0 54 54" aria-hidden="true"><ellipse cx="27" cy="50" rx="13" ry="3" fill="rgba(0,0,0,.25)"/><rect x="14" y="10" width="26" height="36" rx="13" fill="${s.body}"/><rect x="18" y="17" width="18" height="8" rx="4" fill="#1a1d2e"/><circle cx="23" cy="21" r="1.6" fill="#fff"/><circle cx="31" cy="21" r="1.6" fill="#fff"/><ellipse cx="27" cy="34" rx="7" ry="6" fill="${s.trim}"/><rect x="26" y="3" width="2" height="8" fill="${s.trim}"/><circle cx="27" cy="3" r="2.6" fill="#ff4d6d"/></svg>`;
 
   function menuBackdrop() {
@@ -1452,6 +1622,8 @@
   }
 
   function showMenu() {
+    if (party.on) party.leave(false);
+    raceClear();
     state = 'menu';
     $('so-hud').hidden = true;
     $('s-stage').textContent = '–';
@@ -1469,8 +1641,10 @@
           <button class="btn secondary" data-act="skins" type="button">Skins</button>
           <button class="btn secondary" data-act="howto" type="button">How to play</button>
         </div>
-        <p class="muted-note">${cleared}/20 stages cleared · score ${leaderboardScore().toLocaleString()}${allBest ? ` · all-stage best total ${fmt(allBest)}` : ''}</p>`,
+        <p class="muted-note">${cleared}/20 stages cleared · score ${leaderboardScore().toLocaleString()}${allBest ? ` · all-stage best total ${fmt(allBest)}` : ''}</p>
+        ${party.html('Race rooms · up to 8 players on the same course, Cloud Boots included')}`,
       button: null,
+      onRender: p => party.wire(p),
     });
   }
   function showHowTo() {
@@ -1523,6 +1697,7 @@
     });
   }
   function pause() {
+    if (race) return racePause();
     if (state !== 'playing' && state !== 'dead') return;
     if (state === 'dead') respawn();
     state = 'paused';
@@ -1567,10 +1742,10 @@
   });
 
   // Exposed for automated smoke tests.
-  window.__skyobby = { P, get state() { return state; }, get stage() { return stage; }, startStage, keys, get stageTime() { return stageTime; }, solids: () => solids };
+  window.__skyobby = { party, get race() { return race; }, finishStage, P, get state() { return state; }, get stage() { return stage; }, startStage, keys, get stageTime() { return stageTime; }, solids: () => solids };
 
   applySkin();
   showMenu();
-  if (!save.seen) { save.seen = true; persist(); showHowTo(); }
+  if (!party.autoJoin() && !save.seen) { save.seen = true; persist(); showHowTo(); }
   requestAnimationFrame(frame);
 })();

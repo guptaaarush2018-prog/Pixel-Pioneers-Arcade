@@ -1,7 +1,8 @@
-/* Doodle Duel: one player draws a word, the other guesses it. The drawer picks one of three
+/* Doodle Duel: one player draws a word, the others guess it. The drawer picks one of three
    words and has 80 seconds; letters of the word show up as hints along the way. A right guess
-   scores for both: more the faster it comes. Six rounds, taking turns. Play online (strokes are
-   sent live as they're drawn) or pass one device back and forth. */
+   scores for the guesser and the artist: more the faster it comes. Play in an online room of up
+   to 10 (party.js; strokes are sent live as they're drawn, everyone takes a turn drawing) or pass
+   one device back and forth for six rounds. */
 (() => {
   const ID = 'doodle-duel';
   const CW = 800, CH = 500, ROUNDS = 6, TIME = 80;
@@ -71,7 +72,7 @@
     if (!m || m.local || !cur) return;
     const p = cur.p;
     if (cur.sent >= p.length) return;
-    live.send('st', { i: strokes.indexOf(cur), c: cur.c, w: cur.w, p: p.slice(cur.sent) });
+    party.send('st', { i: strokes.indexOf(cur), c: cur.c, w: cur.w, p: p.slice(cur.sent) });
     cur.sent = p.length;
   }
   setInterval(flush, 60);
@@ -79,12 +80,12 @@
   function undo() {
     if (!iDraw() || !strokes.length) return;
     strokes.pop(); cur = null; redraw();
-    if (!m.local) live.send('undo', { n: strokes.length });
+    if (!m.local) party.send('undo', { n: strokes.length });
   }
   function clearAll() {
     if (!iDraw()) return;
     strokes = []; cur = null; redraw();
-    if (!m.local) live.send('clear', {});
+    if (!m.local) party.send('clear', {});
   }
 
   function buildTools() {
@@ -107,27 +108,33 @@
   addEventListener('keydown', e => { if (e.target.tagName !== 'INPUT' && e.code === 'KeyZ') undo(); });
 
   // ---------- Match ----------
+  // m.players[i] = { name, score, slot, gone, got }; m.me = my index (-1 on a shared device).
+  // Online, each player draws once (twice in a room of two or three), in room order.
 
-  function newMatch(local, names, me) {
-    m = { local, me, players: names.map(n => ({ name: n, score: 0 })), r: -1, phase: 'idle', drawn: [0, 0], quick: false };
+  function newMatch(local, players, me) {
+    const n = players.length;
+    m = { local, me, players: players.map(p => ({ score: 0, gone: false, got: false, drawn: 0, ...p })), r: -1, phase: 'idle', rounds: local ? ROUNDS : n * (n <= 3 ? 2 : 1), quick: false };
     strokes = []; redraw();
     $('log').innerHTML = '';
     nextRound();
   }
+  const drawerOf = r => r % m.players.length;
+  const guessers = () => m.players.filter((p, i) => i !== m.drawer && !p.gone);
 
-  // Round r: player 0 draws the even ones.
+  // The next round with an artist still in the room. Online, the artist's machine starts it.
   function nextRound() {
-    m.r++;
-    if (m.r >= ROUNDS) return endMatch();
-    m.drawer = m.r % 2;
+    do m.r++; while (m.r < m.rounds && m.players[drawerOf(m.r)].gone);
+    if (m.r >= m.rounds) return endMatch();
+    m.drawer = drawerOf(m.r);
     m.phase = 'pick';
-    m.word = null; m.mask = ''; m.guessed = false;
+    m.word = null; m.mask = ''; m.order = 0;
+    for (const p of m.players) p.got = false;
     strokes = []; redraw();
     render();
     if (m.local) {
       const guesser = m.players[1 - m.drawer].name;
       banner(`${esc(m.players[m.drawer].name)} draws this round.<br><small style="font-size:15px;font-weight:600">${esc(guesser)}, look away while they pick a word!</small>`);
-      ui.show({ title: `Round ${m.r + 1} of ${ROUNDS}`, html: `<p><b>${esc(m.players[m.drawer].name)}</b>, it's your turn to draw.</p><p>${esc(guesser)}: no peeking!</p>`, button: 'Show me the words', onAction: pickPanel });
+      ui.show({ title: `Round ${m.r + 1} of ${m.rounds}`, html: `<p><b>${esc(m.players[m.drawer].name)}</b>, it's your turn to draw.</p><p>${esc(guesser)}: no peeking!</p>`, button: 'Show me the words', onAction: pickPanel });
     } else if (m.drawer === m.me) pickPanel();
     else banner(`${esc(m.players[m.drawer].name)} is picking a word…`);
   }
@@ -139,11 +146,12 @@
   }
   function pickPanel() {
     const opts = choices();
+    const r = m.r;
     ui.show({
       title: 'Pick a word to draw',
       html: `<p style="font-size:13px;color:var(--muted)">Harder words score more if they get it.</p><div class="dd-picks">${opts.map((o, i) => `<button class="btn ${i ? 'secondary' : ''}" type="button" data-w="${i}">${esc(o.w)} <small style="opacity:.7">· ${o.k}</small></button>`).join('')}</div>`,
       button: null,
-      onRender: p => p.querySelectorAll('[data-w]').forEach(b => b.addEventListener('click', () => { ui.hide(); startDrawing(opts[+b.dataset.w]); })),
+      onRender: p => p.querySelectorAll('[data-w]').forEach(b => b.addEventListener('click', () => { if (!m || m.r !== r) return; ui.hide(); startDrawing(opts[+b.dataset.w]); })),
     });
   }
 
@@ -153,13 +161,13 @@
     m.mask = maskOf(m.word, m.shown);
     m.left = TIME; m.phase = 'draw';
     banner(null);
-    if (!m.local) live.send('round', { r: m.r, mask: m.mask, kind: o.k });
+    if (!m.local) party.send('round', { r: m.r, mask: m.mask, kind: o.k });
     log(`${m.players[m.drawer].name} is drawing (${m.word.replace(/[^ ]/g, '').length ? 'two words' : `${m.word.length} letters`})`, 'sys');
     startClock();
     render();
   }
 
-  // The drawer's machine runs the clock and checks guesses (only it knows the word).
+  // The artist's machine runs the clock and checks guesses (only it knows the word).
   function startClock() {
     clearInterval(tick);
     tick = setInterval(() => {
@@ -172,59 +180,83 @@
         if (m.shown.size < want && letters.length > 2) {
           m.shown.add(letters[Math.floor(Math.random() * letters.length)]);
           m.mask = maskOf(m.word, m.shown);
-          if (!m.local) live.send('hint', { mask: m.mask });
+          if (!m.local) party.send('hint', { mask: m.mask });
           render();
         }
-        if (m.left <= 0) endRound(false, 0);
+        if (m.left <= 0) endRound();
       }
       renderClock();
     }, 250);
   }
 
-  function guessPoints() { return Math.round((50 + 150 * Math.max(0, m.left) / TIME) * ({ easy: 1, medium: 1.25, hard: 1.6 }[m.kind] || 1)); }
+  // Faster is better; in a room, the first to get it also beats the rest.
+  function guessPoints() {
+    const k = { easy: 1, medium: 1.25, hard: 1.6 }[m.kind] || 1;
+    return Math.round((50 + 150 * Math.max(0, m.left) / TIME) * k * Math.max(0.6, 1 - m.order * 0.1));
+  }
 
-  // A guess from the guesser (local typing, or over the network).
-  function checkGuess(text) {
-    if (!m || m.phase !== 'draw' || m.guessed) return;
-    const g = norm(text), w = norm(m.word);
-    if (!g) return;
-    const right = g === w || g.replace(/ /g, '') === w.replace(/ /g, '');
-    const close = !right && w.length >= 4 && lev(g, w) <= (w.length > 7 ? 2 : 1);
+  // A guess from guesser g (an index), typed here or sent to the artist's machine.
+  function checkGuess(g, text) {
+    if (!m || m.phase !== 'draw' || m.players[g]?.got || g === m.drawer) return;
+    const gw = norm(text), w = norm(m.word);
+    if (!gw) return;
+    const right = gw === w || gw.replace(/ /g, '') === w.replace(/ /g, '');
+    const close = !right && w.length >= 4 && lev(gw, w) <= (w.length > 7 ? 2 : 1);
     if (right) {
-      const pts = guessPoints();
-      if (!m.local) live.send('verdict', { t: text, ok: 1 });
-      log(`${m.players[1 - m.drawer].name}: ${text}`, 'ok');
-      endRound(true, pts);
+      const pts = guessPoints(), dp = Math.round(pts / (m.local ? 2 : Math.max(2, guessers().length)));
+      const quick = TIME - m.left < 10 ? 1 : 0;
+      if (!m.local) party.send('verdict', { g, ok: 1, pts, dp, quick });
+      award(g, pts, dp, quick);
+      if (guessers().every(p => p.got)) endRound();
     } else {
-      if (!m.local) live.send('verdict', { t: text, ok: 0, close: close ? 1 : 0 });
-      log(`${m.players[1 - m.drawer].name}: ${text}${close ? '  (so close!)' : ''}`, close ? 'close' : '');
+      if (!m.local) party.send('verdict', { g, t: text, ok: 0, close: close ? 1 : 0 });
+      heard(g, text, close);
     }
   }
-
-  function endRound(guessed, pts) {
-    m.phase = 'reveal';
-    clearInterval(tick);
-    const g = 1 - m.drawer, dp = Math.round(pts / 2);
-    if (guessed) { m.players[g].score += pts; m.players[m.drawer].score += dp; m.drawn[m.drawer]++; }
-    if (!m.local) live.send('end', { word: m.word, guessed: guessed ? 1 : 0, pts, dp, quick: TIME - m.left < 10 ? 1 : 0 });
-    reveal(m.word, guessed, pts, dp, TIME - m.left < 10);
+  function award(g, pts, dp, quick) {
+    const p = m.players[g];
+    if (!p || p.got) return;
+    p.got = true; p.score += pts; m.order++;
+    m.players[m.drawer].score += dp;
+    m.got = true;
+    log(`${g === m.me ? 'You' : p.name} got it! +${pts}${m.local ? '' : ` · artist +${dp}`}`, 'ok');
+    Arcade.tone({ freq: 660, to: 990, dur: 0.15, type: 'triangle', vol: 0.04 });
+    if (quick && (m.local || g === m.me)) Arcade.flag('doodle-duel-quick');
+    render();
+  }
+  function heard(g, text, close) {
+    const p = m.players[g];
+    // A close guess stays between the guesser and the artist, so it can't help anyone else.
+    if (close) log(g === m.me || m.drawer === m.me || m.local ? `${p.name}: ${text}  (so close!)` : `${p.name} is so close!`, 'close');
+    else log(`${g === m.me ? 'You' : p.name}: ${text}`, '');
   }
 
-  function reveal(word, guessed, pts, dp, quick) {
+  function endRound() {
+    if (m.phase !== 'draw') return;
+    const got = guessers().filter(p => p.got).length;
+    if (!m.local) party.send('end', { r: m.r, word: m.word });
+    reveal(m.word, got);
+  }
+
+  function reveal(word, got) {
     m.phase = 'reveal';
     clearInterval(tick);
-    m.mask = word.toUpperCase().split('').join(' ');
-    log(guessed ? `Got it! "${word}" · +${pts} to the guesser, +${dp} to the artist` : `Time's up! It was "${word}"`, guessed ? 'ok' : 'sys');
-    banner(`${guessed ? '🎉 ' : '⏰ '}It was <b>${esc(word)}</b>${guessed ? `<br><small style="font-size:15px">+${pts} / +${dp}</small>` : ''}`);
-    Arcade.tone(guessed ? { freq: 660, to: 1320, dur: 0.25, type: 'triangle', vol: 0.05 } : { freq: 400, to: 200, dur: 0.3, type: 'sine', vol: 0.04 });
-    if (guessed && quick && (m.local || m.drawer !== m.me)) Arcade.flag('doodle-duel-quick');
-    if (!m.local && m.drawer === m.me && m.drawn[m.me] >= 3) Arcade.flag('doodle-duel-artist');
+    m.mask = word ? word.toUpperCase().split('').join(' ') : '';
+    const n = guessers().length;
+    if (!word) log(`${m.players[m.drawer].name} left, so that round is skipped`, 'sys');
+    else log(got ? `It was "${word}" · ${m.local ? 'guessed!' : `${got} of ${n} got it`}` : `Time's up! It was "${word}"`, got ? 'ok' : 'sys');
+    banner(word ? `${got ? '🎉 ' : '⏰ '}It was <b>${esc(word)}</b>${!m.local && got ? `<br><small style="font-size:15px">${got} of ${n} got it</small>` : ''}` : 'The artist left');
+    if (!got) Arcade.tone({ freq: 400, to: 200, dur: 0.3, type: 'sine', vol: 0.04 });
+    if (!m.local && m.drawer === m.me && got) { m.players[m.me].drawn++; if (m.players[m.me].drawn >= 3) Arcade.flag('doodle-duel-artist'); }
     render();
-    // The next drawer starts the next round.
+    // The next artist starts the next round (the host ends the match).
+    const r = m.r;
     setTimeout(() => {
-      if (!m || m.phase !== 'reveal') return;
-      if (m.local || (m.r + 1) % 2 === m.me || m.r + 1 >= ROUNDS) nextRound();
-      else banner(`${esc(m.players[(m.r + 1) % 2].name)} is picking a word…`);
+      if (!m || m.phase !== 'reveal' || m.r !== r) return;
+      let nr = m.r + 1;
+      while (nr < m.rounds && m.players[drawerOf(nr)].gone) nr++;
+      if (m.local || (nr < m.rounds ? drawerOf(nr) === m.me : party.isHost)) nextRound();
+      else if (nr < m.rounds) banner(`${esc(m.players[drawerOf(nr)].name)} is picking a word…`);
     }, 3500);
   }
 
@@ -232,29 +264,23 @@
     m.phase = 'over';
     clearInterval(tick);
     render();
-    const [a, b] = m.players;
     if (m.local) {
+      const [a, b] = m.players;
       Arcade.countPlay();
       return ui.show({
         title: a.score === b.score ? "It's a tie!" : `${esc(a.score > b.score ? a.name : b.name)} wins!`,
         html: `<p class="big">${a.score} – ${b.score}</p><p>${esc(a.name)} vs ${esc(b.name)}</p><div class="menu"><button class="btn secondary" type="button" data-menu>Menu</button></div>`,
-        button: 'Play again', onAction: () => newMatch(true, [a.name, b.name], -1),
+        button: 'Play again', onAction: () => newMatch(true, [{ name: a.name }, { name: b.name }], -1),
         onRender: p => p.querySelector('[data-menu]').addEventListener('click', showMenu),
       });
     }
-    const mine = m.players[m.me].score, theirs = m.players[1 - m.me].score;
-    Arcade.flag('online-match');
-    Relay.result(mine > theirs ? 'w' : mine < theirs ? 'l' : 'd');
-    if (mine > theirs) Arcade.flag('doodle-duel-win');
-    Arcade.finish(ui, {
-      score: mine,
-      title: mine === theirs ? "It's a tie!" : mine > theirs ? 'You win! 🎨' : `${esc(m.players[1 - m.me].name)} wins`,
-      lines: [`${mine} – ${theirs}`],
-      html: `<div class="menu"><button class="btn secondary" type="button" data-leave>Leave</button></div>${live.waitNote}`,
-      button: 'Rematch',
-      onAction: () => live.rematch(),
+    if (!party.isHost) return;
+    const order = m.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score);
+    const top = order[0].p.score;
+    party.end({
+      title: order.filter(o => o.p.score === top).length > 1 ? "It's a tie!" : `${order[0].p.name} wins! 🎨`,
+      rows: order.map(o => ({ name: o.p.name, text: `${o.p.score} pts${o.p.gone ? ' · left' : ''}`, win: o.p.score === top && top > 0 })),
     });
-    overlayEl.querySelector('[data-leave]')?.addEventListener('click', showMenu);
   }
 
   function lev(a, b) {
@@ -271,66 +297,78 @@
     const inp = $('guessIn'), text = inp.value.trim().slice(0, 30);
     inp.value = '';
     if (!text || !m || m.phase !== 'draw') return;
-    if (!m.local && m.drawer === m.me) return;
+    if (!m.local && (m.drawer === m.me || m.players[m.me].got)) return;
     const ok = Filter.check(text, 30);
     if (ok.error !== undefined) { log(ok.error || "That guess can't be sent.", 'sys'); return; }
-    if (m.local) checkGuess(ok.text);
-    else { live.send('guess', { t: ok.text }); log(`You: ${ok.text}`, ''); }
+    if (m.local) checkGuess(1 - m.drawer, ok.text);
+    else party.send('guess', { t: ok.text }, m.players[m.drawer].slot);
   });
 
-  // ---------- Online (live.js) ----------
+  // ---------- Online (party.js) ----------
 
-  const live = Live.create({
-    ui, tag: 'doodle', label: 'Doodle', title: 'The duel',
-    onReady: host => { if (host) { live.send('go', {}); begin(); } },
-    onEvent: (name, d) => {
+  const party = Party.create({
+    ui, title: 'Doodle Duel', max: 10, min: 2,
+    onStart: mt => {
+      const players = mt.roster.filter(r => !r.bot).map(r => ({ name: r.name, slot: r.slot }));
+      ui.hide();
+      newMatch(false, players, players.findIndex(p => p.slot === mt.me));
+    },
+    onEvent: (from, name, d) => {
       d = d || {};
-      if (name === 'hello') { if (m && !m.local) { m.players[1 - m.me].name = live.them; render(); } return; }
-      if (name === 'go' && !live.host) return begin();
       if (!m || m.local) return;
+      const fi = m.players.findIndex(p => p.slot === from);
+      if (fi < 0) return;
       if (name === 'round') {
-        m.r = d.r | 0; m.drawer = m.r % 2; m.phase = 'draw'; m.mask = String(d.mask || ''); m.kind = d.kind; m.left = TIME; m.guessed = false;
-        strokes = []; redraw(); banner(null);
+        if (fi !== drawerOf(d.r | 0)) return;
+        m.r = d.r | 0; m.drawer = fi; m.phase = 'draw'; m.mask = String(d.mask || ''); m.kind = d.kind; m.left = TIME; m.order = 0;
+        for (const p of m.players) p.got = false;
+        strokes = []; redraw(); banner(null); ui.hide();
         log(`${m.players[m.drawer].name} is drawing`, 'sys');
         startClock(); render();
         setTimeout(() => $('guessIn').focus(), 50);
-      } else if (name === 'st' && m.drawer !== m.me) {
+        return;
+      }
+      if (fi !== m.drawer) {
+        // A guess for us to check (we're the artist).
+        if (name === 'guess' && m.drawer === m.me) { const shown = Filter.display(String(d.t || '').slice(0, 30), 30); if (shown) checkGuess(fi, shown); }
+        return;
+      }
+      // Everything else comes from the artist.
+      if (m.drawer === m.me) return;
+      if (name === 'st') {
         const i = d.i | 0;
+        if (i > 2000) return;
         if (!strokes[i]) strokes[i] = { c: typeof d.c === 'string' ? d.c : '#000', w: Math.min(60, +d.w || 3), p: [] };
-        const s = strokes[i], from = s.p.length;
+        const s = strokes[i], from2 = s.p.length;
         for (const v of (d.p || []).slice(0, 400)) s.p.push(+v || 0);
-        drawStroke(s, from);
-      } else if (name === 'undo' && m.drawer !== m.me) { strokes.length = Math.max(0, d.n | 0); redraw(); }
-      else if (name === 'clear' && m.drawer !== m.me) { strokes = []; redraw(); }
+        drawStroke(s, from2);
+      } else if (name === 'undo') { strokes.length = Math.max(0, d.n | 0); redraw(); }
+      else if (name === 'clear') { strokes = []; redraw(); }
       else if (name === 'hint') { m.mask = String(d.mask || ''); render(); }
-      else if (name === 'guess' && m.drawer === m.me) {
-        const shown = Filter.display(String(d.t || '').slice(0, 30), 30);
-        if (shown) checkGuess(shown);
-      } else if (name === 'verdict' && m.drawer !== m.me) {
-        if (!d.ok && d.close) log(`So close! "${String(d.t || '').slice(0, 30)}"`, 'close');
-      } else if (name === 'end' && m.drawer !== m.me) {
-        if (d.guessed) { m.players[1 - m.drawer].score += d.pts | 0; m.players[m.drawer].score += d.dp | 0; m.drawn[m.drawer]++; }
-        reveal(String(d.word || ''), !!d.guessed, d.pts | 0, d.dp | 0, !!d.quick);
+      else if (name === 'verdict' && m.phase === 'draw') {
+        const g = d.g | 0;
+        if (!m.players[g]) return;
+        if (d.ok) award(g, d.pts | 0, d.dp | 0, d.quick);
+        else heard(g, Filter.display(String(d.t || '').slice(0, 30), 30) || '…', !!d.close);
+      } else if (name === 'end' && m.phase === 'draw') {
+        reveal(String(d.word || ''), guessers().filter(p => p.got).length);
       }
     },
-    onRematch: () => { live.send('go', {}); begin(); },
-    onGone: lost => {
+    onLeft: slot => {
       if (!m || m.local) return;
-      const playing = m.phase !== 'over';
-      m = null; clearInterval(tick);
-      if (lost) return showMenu("Lost the connection to the game server.");
-      if (playing) { Arcade.flag('online-match'); Relay.result('w'); }
-      ui.show({ title: `${esc(live.them)} left`, html: playing ? '<p>You win by forfeit.</p>' : '', button: 'Back to menu', onAction: () => showMenu() });
+      const i = m.players.findIndex(p => p.slot === slot);
+      if (i < 0) return;
+      m.players[i].gone = true;
+      log(`${m.players[i].name} left`, 'sys');
+      if (i === m.drawer && (m.phase === 'draw' || m.phase === 'pick')) { m.phase = 'draw'; reveal('', 0); }
+      else if (m.phase === 'draw' && m.drawer === m.me && guessers().length && guessers().every(p => p.got)) endRound();
+      render();
     },
-    onCancel: msg => showMenu(msg),
+    onHost: () => { if (m && !m.local && m.phase === 'over') endMatch(); },
+    onEnd: () => { if (m) { m.phase = 'over'; clearInterval(tick); } Arcade.countPlay(); Arcade.flag('online-match'); if (m && m.players[m.me] && m.players.every(p => p.score <= m.players[m.me].score) && m.players[m.me].score > 0) Arcade.flag('doodle-duel-win'); },
+    onRoom: () => { m = null; clearInterval(tick); strokes = []; redraw(); banner('🎨 Doodle Duel'); render(); },
+    onExit: () => showMenu(),
   });
-
-  function begin() {
-    const me = live.host ? 0 : 1, names = [];
-    names[me] = Arcade.profile().name; names[1 - me] = live.them;
-    ui.hide();
-    newMatch(false, names, me);
-  }
 
   // ---------- Screen ----------
 
@@ -366,30 +404,30 @@
     }
     $('tools').hidden = !drawing;
     paper.classList.toggle('watch', !drawing);
-    $('scores').innerHTML = m.players.map((p, i) => `<div class="dd-score ${m.drawer === i && m.phase === 'draw' ? 'drawing' : ''}" style="--c:${i ? '#ff5a5f' : '#4fc3ff'}"><span>${esc(p.name)}${!m.local && i === m.me ? ' (you)' : ''}</span><span>${p.score}</span></div>`).join('');
-    const canGuess = m.phase === 'draw' && (m.local || m.drawer !== m.me);
+    const PAL = ['#4fc3ff', '#ff5a5f', '#ffb02e', '#7ed957', '#c77dff', '#ff7ae0', '#2ee6c8', '#f4d35e', '#9aa5ff', '#ff9f68'];
+    $('scores').innerHTML = m.players.map((p, i) => `<div class="dd-score ${m.drawer === i && m.phase === 'draw' ? 'drawing' : ''}" style="--c:${PAL[i % PAL.length]};${p.gone ? 'opacity:.45' : ''}"><span>${esc(p.name)}${!m.local && i === m.me ? ' (you)' : ''}${p.got && m.phase === 'draw' ? ' ✓' : ''}</span><span>${p.score}</span></div>`).join('');
+    const canGuess = m.phase === 'draw' && (m.local || (m.drawer !== m.me && !m.players[m.me].got));
     $('guessIn').disabled = !canGuess;
-    $('guessIn').placeholder = canGuess ? 'Type your guess…' : m.phase === 'draw' ? 'You\'re drawing!' : 'Waiting…';
-    $('round').textContent = m.r >= 0 ? `${Math.min(m.r + 1, ROUNDS)}/${ROUNDS}` : '-';
+    $('guessIn').placeholder = canGuess ? 'Type your guess…' : m.phase === 'draw' ? (m.drawer === m.me ? 'You\'re drawing!' : 'You got it! Waiting for the others…') : 'Waiting…';
+    $('round').textContent = m.r >= 0 ? `${Math.min(m.r + 1, m.rounds)}/${m.rounds}` : '-';
     $('mine').textContent = m.local ? '-' : m.players[m.me].score;
     $('best').textContent = Arcade.getBest(ID).toLocaleString();
     renderClock();
   }
 
-  function showMenu(error = '') {
-    live.leave();
+  function showMenu() {
+    if (party.on) party.leave(false);
     m = null; clearInterval(tick);
     strokes = []; redraw(); banner('🎨 Doodle Duel'); render();
     ui.show({
       title: '🎨 Doodle Duel',
-      html: `<p>One draws, one guesses. Pick a word, draw it before the clock runs out, and score when they get it: the faster, the more you both get. Six rounds, taking turns.</p>
-        <div class="menu"><button class="btn secondary" type="button" data-local>Pass and play on this device</button></div>
-        ${live.html('Play a friend online')}
-        <p class="error">${esc(error)}</p>`,
+      html: `<p>One draws, everyone else guesses. Pick a word, draw it before the clock runs out, and score when they get it: the faster, the more you get. The artist scores for every right guess.</p>
+        <div class="menu"><button class="btn secondary" type="button" data-local>Pass and play on this device (2 players)</button></div>
+        ${party.html('Online room · 2 to 10 players, everyone takes a turn drawing')}`,
       button: null,
       onRender: p => {
-        live.wire(p);
-        p.querySelector('[data-local]').addEventListener('click', () => { ui.hide(); newMatch(true, ['Player 1', 'Player 2'], -1); });
+        party.wire(p);
+        p.querySelector('[data-local]').addEventListener('click', () => { ui.hide(); newMatch(true, [{ name: 'Player 1' }, { name: 'Player 2' }], -1); });
       },
     });
   }
@@ -398,7 +436,6 @@
   buildTools();
   redraw();
   render();
-  const invite = Live.invite('doodle');
   showMenu();
-  if (invite) live.connect('public', invite);
+  party.autoJoin();
 })();

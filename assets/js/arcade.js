@@ -550,7 +550,7 @@ const Arcade = (() => {
   const isAdmin = () => (window.ARCADE_CONFIG?.admins || []).includes(profile().id);
   // versus.js hands over the game's live score so /win can end the run with it.
   const setScoreSource = fn => { scoreSource = fn; };
-  const inOnlineMatch = () => (typeof Versus !== 'undefined' && Versus.active()) || (typeof Match !== 'undefined' && Match.mode === 'online');
+  const inOnlineMatch = () => (typeof Versus !== 'undefined' && Versus.active()) || (typeof Match !== 'undefined' && Match.mode === 'online') || (typeof Party !== 'undefined' && Party.active());
 
   const COMMANDS = {
     help: { args: '', desc: 'List the commands.', run: () => Object.entries(COMMANDS).map(([k, c]) => `/${k}${c.args ? ' ' + c.args : ''}: ${c.desc}`).join('\n') },
