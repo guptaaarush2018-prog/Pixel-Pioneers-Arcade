@@ -2,7 +2,7 @@
    block it), and see you from much less far when you're standing in shadow. Being seen fills
    their meter; if it fills, you're caught. Sprinting is fast but noisy, and guards come to see
    what the noise was. Some exits are behind a locked door: find the key. Gems are a bonus.
-   Eight levels; the score is the total of your best run on each. */
+   Fourteen levels; the score is the total of your best run on each. */
 (() => {
   const ID = 'shadow-step';
   const W = 960, H = 540, TAU = Math.PI * 2;
@@ -224,7 +224,8 @@
     Arcade.flag('shadow-step-first');
     if (ghost) Arcade.flag('shadow-step-ghost');
     if (got === gems.length && gems.length) Arcade.flag('shadow-step-gems');
-    if (Object.keys(best).length >= LEVELS.length) Arcade.flag('shadow-step-all');
+    if (Object.keys(best).length >= 8) Arcade.flag('shadow-step-all');
+    if (Object.keys(best).length >= LEVELS.length) Arcade.flag('shadow-step-crown');
     [523, 659, 784, 1047].forEach((f, i) => Arcade.tone({ freq: f, dur: 0.14, type: 'triangle', vol: 0.05, delay: i * 0.07 }));
     Arcade.finish(ui, {
       score: total(),

@@ -4,7 +4,7 @@
    the run, so a run is plain JSON and the Daily Atlas is the same map for everyone. */
 (function (root) {
   const D = (typeof module !== 'undefined' && module.exports) ? require('./data.js') : root.InkData;
-  const { HEROES, CARDS, RELICS, ENEMIES, ACTS, EVENTS, STATUS } = D;
+  const { HEROES, CARDS, RELICS, ENEMIES, ACTS, LAST_ACT, ENDLESS, OMENS, EVENTS, STATUS } = D;
 
   const ROWS = 9, COLS = 7, HAND_MAX = 10, BASE_ENERGY = 3, BASE_DRAW = 5;
   const Core = { fx: () => {}, ROWS, COLS };
@@ -50,6 +50,60 @@
   const canUpgrade = c => { const d = cardDef(c); return !c.up && d.type !== 'cur' && d.u && Object.keys(d.u).length > 0; };
   const cardName = c => cardDef(c).name + ((typeof c === 'object' && c.up) ? '+' : '');
 
+  // ---------- Places ----------
+  // run.act counts up for ever; run.env says which of the five places an endless act visits.
+  const depth = run => Math.max(0, run.act - LAST_ACT);
+  const envOf = run => (run.act <= LAST_ACT ? run.act : run.env);
+  function actInfo(run) {
+    const A = ACTS[envOf(run)], n = depth(run);
+    if (!n) return A;
+    const nm = ENDLESS.names;
+    return { ...A, name: A.name.replace(/^The /, `The ${nm[hash(`${run.seed}:name:${run.act}`) % nm.length]} `), sub: `Endless ${n}` };
+  }
+  // Enemy strength multipliers for the current act: { hp, dmg }.
+  function scaling(run) {
+    const n = depth(run);
+    if (!n) return { hp: ACTS[run.act].hp || 1, dmg: ACTS[run.act].dmg || 1 };
+    const e = envOf(run);
+    let hp = ENDLESS.hp[e] * ENDLESS.growHp ** n;
+    for (const o of run.omens || []) hp *= OMENS[o].hp || 1;
+    return { hp, dmg: ENDLESS.dmg[e] * ENDLESS.growDmg ** n };
+  }
+  // Runs saved before Acts IV and V existed only know three bosses.
+  function migrate(run) {
+    while (run.bosses.length < LAST_ACT) run.bosses.push(rpick(run, 'boss', ACTS[run.bosses.length + 1].boss));
+    run.omens ||= [];
+    return run;
+  }
+  // Three omens to choose from at the start of an endless act; ones already taken come last.
+  function omenChoices(run) {
+    const ids = shuffle(run, 'evt', Object.keys(OMENS));
+    const count = id => run.omens.filter(o => o === id).length;
+    return ids.sort((a, b) => count(a) - count(b)).slice(0, 3);
+  }
+  // Leave the finished atlas (or the last endless act) for the next endless act.
+  function nextEndless(run) {
+    const prev = envOf(run);
+    run.act++;
+    run.endless = true;
+    run.env = rpick(run, 'map', [1, 2, 3, 4, 5].filter(e => e !== prev));
+    run.bosses[run.act - 1] = rpick(run, 'boss', ACTS[run.env].boss);
+    run.seenEvents = [];
+    startAct(run);
+  }
+  function takeOmen(run, id) {
+    run.omens.push(id);
+    OMENS[id].go(run, API);
+    run.hp = run.maxHp;
+  }
+  const ACT_HP = 8;   // max HP gained for every act finished
+  function startAct(run) {
+    run.row = -1; run.col = -1; run.fightsThisAct = 0; run.actTime = 0; run.lastGroup = null;
+    run.maxHp += ACT_HP;
+    run.hp = run.maxHp;
+    run.map = genMap(run);
+  }
+
   // ---------- Runs ----------
   function newRun({ hero = 'inkblade', seed = 1, daily = false, unlocks = {} } = {}) {
     const H = HEROES[hero];
@@ -58,12 +112,12 @@
       rng: {}, hp: H.hp, maxHp: H.hp, gold: 99, deck: [], uid: 1, relics: [], relicState: {},
       act: 1, row: -1, col: -1, map: null, bosses: [], seenEvents: [], removeCost: 75,
       stats: { floors: 0, elites: 0, bosses: 0, kills: 0, maxHit: 0, fights: 0, cardsPlayed: 0, actTimes: [] },
-      time: 0, actTime: 0, phoenix: false, over: false, won: false, fightsThisAct: 0,
+      time: 0, actTime: 0, phoenix: false, over: false, won: false, fightsThisAct: 0, endless: false, env: 1, omens: [],
     };
     for (const s of ['map', 'cmb', 'rew', 'evt', 'shop', 'boss']) run.rng[s] = hash(`${seed}:${s}`);
     for (const id of H.deck) addCard(run, id);
     gainRelic(run, H.relic);
-    for (let a = 1; a <= 3; a++) run.bosses.push(rpick(run, 'boss', ACTS[a].boss));
+    for (let a = 1; a <= LAST_ACT; a++) run.bosses.push(rpick(run, 'boss', ACTS[a].boss));
     run.map = genMap(run);
     return run;
   }
@@ -113,7 +167,7 @@
       const pool = Object.values(CARDS).filter(d => d.ch === ch && d.rar === rar);
       const id = rpick(run, s, pool).id;
       if (out.some(o => o.id === id)) continue;
-      const upChance = [0, 0, 0.12, 0.25][run.act] || 0;
+      const upChance = [0, 0, 0.12, 0.25, 0.4, 0.5][run.act] ?? 0.6;
       out.push({ id, up: rand(run, s) < upChance && canUpgrade({ id, up: 0 }) ? 1 : 0 });
     }
     return out;
@@ -189,7 +243,7 @@
     node.visited = true;
     const type = node.type;
     if (type === 'fight') {
-      const A = ACTS[run.act];
+      const A = ACTS[envOf(run)];
       const pool = run.fightsThisAct < (run.act === 1 ? 3 : 2) ? A.easy : A.hard;
       run.fightsThisAct++;
       let group = rpick(run, 'map', pool);
@@ -197,11 +251,11 @@
       run.lastGroup = group.join();
       return { type, enemies: group };
     }
-    if (type === 'elite') return { type, enemies: rpick(run, 'map', ACTS[run.act].elite), elite: true };
+    if (type === 'elite') return { type, enemies: rpick(run, 'map', ACTS[envOf(run)].elite), elite: true };
     if (type === 'boss') return { type, enemies: run.bosses[run.act - 1], boss: true };
     if (type === 'event') {
-      let pool = EVENTS.filter(e => e.acts.includes(run.act) && !run.seenEvents.includes(e.id));
-      if (!pool.length) pool = EVENTS.filter(e => e.acts.includes(run.act));
+      let pool = EVENTS.filter(e => e.acts.includes(envOf(run)) && !run.seenEvents.includes(e.id));
+      if (!pool.length) pool = EVENTS.filter(e => e.acts.includes(envOf(run)));
       const ev = rpick(run, 'evt', pool);
       run.seenEvents.push(ev.id);
       return { type, event: ev.id };
@@ -221,11 +275,12 @@
       // Boss down: next act, or the atlas is finished.
       run.stats.bosses++;
       run.stats.actTimes.push(Math.round(run.actTime));
-      if (run.act >= 3) { run.over = true; run.won = true; return 'win'; }
+      // The game decides what comes next: 'win' ends the atlas or goes on into Endless,
+      // 'endless' moves on to the next endless act.
+      if (run.act === LAST_ACT) { run.won = true; return 'win'; }
+      if (run.act > LAST_ACT) return 'endless';
       run.act++;
-      run.row = -1; run.col = -1; run.fightsThisAct = 0; run.actTime = 0;
-      run.hp = run.maxHp;
-      run.map = genMap(run);
+      startAct(run);
       return 'act';
     }
     return 'map';
@@ -322,20 +377,27 @@
   // ---------- Combat ----------
   function spawn(run, cb, key, slot, minion = false) {
     const def = ENEMIES[key];
-    const sc = def.scales ? [1, 1, 1.7, 2.4][run.act] : 1;
-    const ds = def.scales ? [1, 1, 1.4, 1.8][run.act] : 1;
+    const g = scaling(run), step = Math.min(run.act, LAST_ACT);
+    // Foes that scale by act are written at Act I strength; in Endless they start from Act V.
+    const n = depth(run), grow = n ? { hp: g.hp / ENDLESS.hp[envOf(run)], dmg: g.dmg / ENDLESS.dmg[envOf(run)] } : g;
+    const sc = def.scales ? [1, 1, 1.7, 2.4, 3, 3.6][step] * grow.hp : g.hp;
+    const ds = def.scales ? [1, 1, 1.4, 1.8, 2.1, 2.4][step] * grow.dmg : g.dmg;
     // Tuned for students rather than genre veterans: elites and bosses are a bit softer than
     // their raw numbers (checked with tools/inkwell-sim).
     const soft = def.boss ? 0.82 : def.elite ? 0.88 : 1;
     const hp = Math.round(rint(run, 'cmb', def.hp[0], def.hp[1]) * sc * soft);
     const moves = {};
-    for (const [k, m] of Object.entries(def.moves)) moves[k] = { ...m, key: k, dmg: m.dmg ? Math.round(m.dmg * ds) : 0 };
+    for (const [k, m] of Object.entries(def.moves)) {
+      const mv = moves[k] = { ...m, key: k, dmg: m.dmg ? Math.round(m.dmg * ds) : 0 };
+      if (n) for (const f of ['block', 'blockAll', 'shield', 'heal']) if (mv[f]) mv[f] = Math.round(mv[f] * ds);
+    }
     const e = {
       uid: cb.nextUid++, key, name: def.name, def, hp, max: hp, block: 0, st: {}, moves, hist: [], slot,
       dead: false, minion, boss: !!def.boss, elite: !!def.elite, intent: null, stolen: 0,
     };
     if (minion) e.st.minion = 1;
-    for (const [s, n] of Object.entries(def.startStatus || {})) e.st[s] = n;
+    for (const [s, v] of Object.entries(def.startStatus || {})) e.st[s] = v;
+    for (const o of run.omens || []) for (const [s, v] of Object.entries(OMENS[o].foe || {})) e.st[s] = (e.st[s] || 0) + v;
     return e;
   }
 
@@ -349,7 +411,9 @@
     cb.draw = shuffle(run, 'cmb', run.deck.map(c => ({ uid: c.uid, id: c.id, up: c.up })));
     cb.nextCardUid = 100000;
     enemyKeys.forEach((k, i) => cb.enemies.push(spawn(run, cb, k, i)));
+    for (const o of run.omens || []) for (const [id, v] of Object.entries(OMENS[o].junk || {})) for (let i = 0; i < v; i++) cb.draw.splice(Math.floor(rand(run, 'cmb') * (cb.draw.length + 1)), 0, { uid: cb.nextCardUid++, id, up: 0, tmp: true });
     const k = ctx(run, null, null);
+    for (const o of run.omens || []) for (const [s, v] of Object.entries(OMENS[o].me || {})) k.selfDebuff(s, v);
     for (const id of run.relics) RELICS[id].combatStart?.(k);
     for (const e of cb.enemies) chooseIntent(run, e);
     startTurn(run);
@@ -372,6 +436,7 @@
     }
     const k = ctx(run, null, null);
     cb.energy = BASE_ENERGY + relicSum(run, 'energy') + (p.st.nextEnergy || 0) + (p.st.perpetual || 0) + (cb.turn === 1 ? relicSum(run, 'firstEnergy') : 0);
+    if (p.st.soaked) { cb.energy = Math.max(0, cb.energy - p.st.soaked); delete p.st.soaked; }
     delete p.st.nextEnergy;
     if (p.st.demon) addStatus(run, p, 'might', p.st.demon);
     if (p.st.flywheel) gainCogs(run, p.st.flywheel);
@@ -485,12 +550,19 @@
       fx('lose', {});
       return true;
     }
+    if (who.st.reborn) {
+      who.hp = Math.floor(who.max / 2);
+      for (const s of Object.keys(who.st)) if (s === 'reborn' || STATUS[s]?.debuff) delete who.st[s];
+      fx('phoenix', { who });
+      return false;
+    }
     who.hp = 0;
     who.dead = true;
     run.stats.kills++;
     if (who.stolen) { run.gold += who.stolen; fx('gold', { n: who.stolen, who }); }
     fx('die', { who });
     if (who.boss) for (const e of cb.enemies) if (e.minion && !e.dead) { e.dead = true; e.hp = 0; fx('die', { who: e, flee: true }); }
+    if (cb.p.st.contagion && who.st.blight > 0) for (const e of alive(cb)) applyStatus(run, e, 'blight', who.st.blight, true);
     const k = ctx(run, null, null);
     for (const id of run.relics) RELICS[id].kill?.(k);
     if (!alive(cb).length && !cb.over) {
@@ -658,7 +730,8 @@
     if (m.dmg) {
       for (let i = 0; i < (m.hits || 1); i++) {
         if (e.dead || cb.over) break;
-        hurt(run, p, attackValue(e, p, m.dmg), e, true);
+        const r = hurt(run, p, attackValue(e, p, m.dmg), e, true);
+        if (m.drain && r.dmg > 0 && !e.dead) { const h = Math.min(r.dmg, e.max - e.hp); if (h > 0) { e.hp += h; fx('heal', { who: e, n: h }); } }
       }
     }
     if (cb.over || e.dead) { e.hist.push(e.intent.key); return; }
@@ -669,6 +742,7 @@
     if (m.rising) addStatus(run, e, 'rising', m.rising);
     if (m.enrage) addStatus(run, e, 'enrage', m.enrage);
     if (m.brambles) addStatus(run, e, 'brambles', m.brambles);
+    if (m.metal) addStatus(run, e, 'metal', m.metal);
     if (m.apply) for (const [s, n] of Object.entries(m.apply)) applyStatus(run, p, s, n);
     if (m.add) for (const [id, n] of Object.entries(m.add)) for (let i = 0; i < n; i++) { cb.discard.push({ uid: cb.nextCardUid++, id, up: 0, tmp: true }); fx('junk', { id, from: e }); }
     if (m.addDraw) for (const [id, n] of Object.entries(m.addDraw)) for (let i = 0; i < n; i++) { cb.draw.splice(Math.floor(rand(run, 'cmb') * (cb.draw.length + 1)), 0, { uid: cb.nextCardUid++, id, up: 0, tmp: true }); fx('junk', { id, from: e, draw: true }); }
@@ -701,6 +775,7 @@
     }
     e.hist.push(e.intent.key);
     if (e.st.rising) addStatus(run, e, 'might', e.st.rising);
+    if (e.st.metal) gainBlock(run, e, e.st.metal);
     tickDebuffs(e);
   }
 
@@ -721,9 +796,10 @@
     const n = 3 + relicSum(run, 'extraChoice');
     rw.cards = kind === 'boss' ? rollCards(run, n, 'r') : rollCards(run, n, null, kind);
     if (kind === 'elite') rw.relic = randomRelic(run, 'rew');
-    if (kind === 'boss' && run.act < 3) {
+    if (kind === 'boss' && run.act !== LAST_ACT) {
       const pool = shuffle(run, 'rew', relicPool(run, 'boss'));
-      rw.bossRelics = pool.slice(0, 3);
+      if (pool.length) rw.bossRelics = pool.slice(0, 3);
+      else rw.relic = randomRelic(run, 'rew', 'r');
     }
     return rw;
   }
@@ -743,6 +819,7 @@
     genMap, reachable, nodeAt, enter, completeNode, genShop, buy, buyRemoval, restHeal, canRestHeal, heal, upgrade, transform,
     upgradeRandom, removable, upgradable, API, startCombat, play, playable, endTurn, finishCombat, needsTarget, alive,
     attackValue, blockValue, cardDef, vals, cost, exhausts, canUpgrade, cardName, score, HAND_MAX,
+    LAST_ACT, depth, envOf, actInfo, scaling, migrate, omenChoices, nextEndless, takeOmen, ACT_HP,
   });
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   else root.InkCore = Core;

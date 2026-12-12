@@ -351,3 +351,18 @@ button.loot-row:hover { background: rgba(255, 255, 255, .13); transform: transla
 @media (prefers-reduced-motion: reduce) {
   .ink.shake, .slot.deal, .foe:not(.dying) .foe-art .art, .hero-art .art, .node.can .ring, .node.can .disc, .card.r-r::after { animation: none !important; }
 }
+
+/* ---------- Endless: omens ---------- */
+.rb-omens { display: flex; gap: 4px; }
+.omen-chip { position: relative; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: rgba(120, 30, 60, .55); border: 1px solid rgba(255, 120, 150, .5); font-size: 14px; cursor: help; }
+.omen-chip i { position: absolute; right: -4px; bottom: -5px; font: 800 10px/1 system-ui, sans-serif; background: #1d1626; border-radius: 5px; padding: 2px 3px; }
+.omens { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+.omen-card { width: 190px; min-height: 210px; padding: 18px 14px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, .12); background: linear-gradient(180deg, rgba(120, 30, 60, .35), rgba(255, 255, 255, .04)); color: #f3ead2; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; transition: transform .15s, border-color .15s; }
+.omen-card > span { font-size: 40px; line-height: 1.1; }
+.omen-card b { font-size: 18px; }
+.omen-card small { font-size: 13.5px; line-height: 1.35; }
+.omen-card .bad { color: #ff9db2; }
+.omen-card .good { color: #9ff0b8; }
+.omen-card:hover, .omen-card:focus-visible { transform: translateY(-5px); border-color: var(--acc, var(--gold)); }
+.v-done .rest-opt { width: 210px; }
+@media (max-width: 640px) { .omen-card { width: 100%; min-height: 0; } }

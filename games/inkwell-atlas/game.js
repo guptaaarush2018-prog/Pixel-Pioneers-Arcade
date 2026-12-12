@@ -1,11 +1,12 @@
-/* Inkwell Atlas: a roguelike deckbuilder. Pick a hero, climb three acts of a hand-inked atlas,
-   fight with a deck of cards, collect curios and beat each act's boss.
+/* Inkwell Atlas: a roguelike deckbuilder. Pick a hero, climb five acts of a hand-inked atlas,
+   fight with a deck of cards, collect curios and beat each act's boss. After Act V a run can
+   carry on into Endless, with an omen to pick before every act.
    Rules live in core.js (no DOM), art in art.js; this file is the screens, input and effects.
    Every screen is plain HTML redrawn into #ink; effects (numbers, flashes, particles) are
    layered on top from the core's fx events. */
 (() => {
   const D = InkData, Core = InkCore, A = InkArt;
-  const { HEROES, HERO_LIST, RELICS, ENEMIES, ACTS, EVENTS, STATUS } = D;
+  const { HEROES, HERO_LIST, RELICS, ENEMIES, LAST_ACT, OMENS, EVENTS, STATUS } = D;
   const $ = id => document.getElementById(id);
   const esc = A.esc;
   const ink = $('ink');
@@ -14,7 +15,7 @@
 
   // ---------- Saves ----------
   const META_KEY = 'inkwell:meta', RUN_KEY = 'inkwell:run';
-  const meta = Object.assign({ runs: [], unlocks: {}, elites: 0, wins: {}, best: 0, seen: false, lastHero: 'inkblade', daily: {} }, Arcade.load(META_KEY, {}));
+  const meta = Object.assign({ runs: [], unlocks: {}, elites: 0, wins: {}, best: 0, seen: false, lastHero: 'inkblade', daily: {}, endless: 0 }, Arcade.load(META_KEY, {}));
   const saveMeta = () => Arcade.save(META_KEY, meta);
   let run = null;
   const saveRun = () => { if (run && !run.cb && !run.over) Arcade.save(RUN_KEY, run); };
@@ -163,9 +164,11 @@
   function hud() {
     $('s-hp').textContent = run ? `${run.cb ? run.cb.p.hp : run.hp}/${run.cb ? run.cb.p.max : run.maxHp}` : '-';
     $('s-gold').textContent = run ? run.gold : '-';
-    $('s-floor').textContent = run ? `${run.act}-${Math.max(0, run.row + 1)}` : '-';
+    $('s-floor').textContent = run ? `${actNo()}-${Math.max(0, run.row + 1)}` : '-';
     $('s-best').textContent = meta.best.toLocaleString();
   }
+  // "3" in the atlas, "∞2" in the second endless act.
+  const actNo = (r = run) => (Core.depth(r) ? `∞${Core.depth(r)}` : r.act);
   // The run bar across the top of the map and other run screens.
   function runBar() {
     const h = HEROES[run.hero];
@@ -174,11 +177,19 @@
       <div class="rb-hero">${A.hero(run.hero, 40)}<b>${esc(h.short)}</b></div>
       <span class="rb-stat hp" data-tip="Health">❤️ <b>${hp.hp}</b>/${hp.max}</span>
       <span class="rb-stat gold" data-tip="Gold">💰 <b>${run.gold}</b></span>
-      <span class="rb-stat" data-tip="Act and floor">🗺️ Act ${run.act} · ${ACTS[run.act].name}</span>
+      <span class="rb-stat" data-tip="Act and floor">🗺️ ${Core.depth(run) ? '' : `Act ${run.act} · `}${esc(Core.actInfo(run).name)}</span>
+      ${run.omens.length ? `<div class="rb-omens">${omenChips()}</div>` : ''}
       ${run.daily ? '<span class="rb-stat daily">📅 Daily</span>' : ''}
       <div class="rb-relics">${run.relics.map(id => A.relic(id)).join('')}</div>
       <button class="rb-deck" type="button" data-act="deck" data-tip="Your deck (D)">🂠 <b>${run.deck.length}</b></button>
     </div>`;
+  }
+
+  function omenChips() {
+    return [...new Set(run.omens)].map(id => {
+      const n = run.omens.filter(o => o === id).length;
+      return `<span class="omen-chip" data-tip="${esc(OMENS[id].name)}: ${esc(OMENS[id].bad)}${n > 1 ? ` (×${n})` : ''}">${A.icon(OMENS[id].icon)}${n > 1 ? `<i>${n}</i>` : ''}</span>`;
+    }).join('');
   }
 
   // ---------- Views ----------
@@ -203,7 +214,7 @@
     show(`<div class="title-wrap">
       <div class="title-card">
         <h2 class="logo">Inkwell <span>Atlas</span></h2>
-        <p class="tagline">Ink your way across a living map. Three acts, one deck, no do-overs.</p>
+        <p class="tagline">Ink your way across a living map. Five acts, one deck, no do-overs.</p>
         <div class="heroes">${HERO_LIST.map(id => {
           const x = HEROES[id];
           const wins = meta.wins[id] || 0;
@@ -215,12 +226,13 @@
           <p class="starter">Starts with ${A.relic(h.relic)} <b>${esc(RELICS[h.relic].name)}</b>: ${esc(RELICS[h.relic].desc)}</p>
         </div>
         <div class="title-btns">
-          ${saved && !saved.over ? `<button class="btn" type="button" data-act="continue">Continue · ${esc(HEROES[saved.hero].short)} · Act ${saved.act}${saved.daily ? ' · Daily' : ''}</button>` : ''}
+          ${saved && !saved.over ? `<button class="btn" type="button" data-act="continue">Continue · ${esc(HEROES[saved.hero].short)} · ${saved.act > LAST_ACT ? `Endless ${saved.act - LAST_ACT}` : `Act ${saved.act}`}${saved.daily ? ' · Daily' : ''}</button>` : ''}
           <button class="btn ${saved && !saved.over ? 'secondary' : ''}" type="button" data-act="new">New run as ${esc(h.short)}</button>
           <button class="btn secondary" type="button" data-act="daily" ${dailyDone ? 'disabled' : ''}>📅 Daily Atlas${dailyDone ? ` · done (${dailyDone.toLocaleString()})` : ' · same map for everyone'}</button>
           <button class="btn secondary" type="button" data-act="howto">How to play</button>
         </div>
-        ${recent.length ? `<div class="history"><p class="section">Recent runs</p>${recent.map(r => `<div class="hist ${r.won ? 'won' : ''}">${A.hero(r.hero, 28)}<span>${r.won ? '🏆 Atlas complete' : `Fell in Act ${r.act}, floor ${r.floor}`}${r.daily ? ' · 📅' : ''}</span><b>${r.score.toLocaleString()}</b></div>`).join('')}</div>` : ''}
+        ${recent.length ? `<div class="history"><p class="section">Recent runs</p>${recent.map(r => `<div class="hist ${r.won ? 'won' : ''}">${A.hero(r.hero, 28)}<span>${r.endless ? `♾️ Endless ${r.endless}, floor ${r.floor}` : r.won ? '🏆 Atlas complete' : `Fell in Act ${r.act}, floor ${r.floor}`}${r.daily ? ' · 📅' : ''}</span><b>${r.score.toLocaleString()}</b></div>`).join('')}</div>` : ''}
+        ${meta.endless ? `<p class="unlock-note">♾️ Deepest Endless act: <b>${meta.endless}</b></p>` : ''}
         ${unlockNote()}
       </div>
     </div>`, 'v-title');
@@ -236,11 +248,12 @@
     ui.show({
       title: 'How to play',
       html: `<div class="howto">
-        <p><b>The atlas.</b> Pick a path up the map. ⚔️ fights, 😈 elites (tough, drop curios), ❓ events, 💰 shops, 🏕️ rest sites, 🎁 treasure. A boss 👑 waits at the top of each act.</p>
+        <p><b>The atlas.</b> Pick a path up the map. ⚔️ fights, 😈 elites (tough, drop curios), ❓ events, 💰 shops, 🏕️ rest sites, 🎁 treasure. A boss 👑 waits at the top of each of the five acts. Finishing an act heals you and raises your max HP.</p>
         <p><b>Fights.</b> You get 3 energy and 5 cards each turn. The number on a card is its energy cost. Click a card, then click an enemy. Press <kbd>E</kbd> to end your turn.</p>
         <p><b>Read their minds.</b> The icon above each enemy shows what it will do next: ⚔️ attack (with damage), 🛡️ block, 💪 power up, 🌀 curse you. Block soaks damage until your next turn.</p>
         <p><b>Build your deck.</b> After each fight, pick a card or skip. A smaller, sharper deck draws your best cards more often. Rest sites upgrade cards, shops remove them.</p>
         <p><b>Curios</b> are lasting bonuses. Hover anything for details.</p>
+        <p><b>Endless.</b> Beat Act V and you can keep going. Every endless act is stronger than the last, and you pick an omen before each one: a gift now, a problem for the rest of the run.</p>
         <p><b>Score</b> comes from floors climbed, elites and bosses beaten, and how fast you clear each act.</p>
       </div>`,
       button: 'Got it',
@@ -266,7 +279,7 @@
   function mapView(fresh = false) {
     view = 'map';
     saveRun();
-    const act = ACTS[run.act];
+    const act = Core.actInfo(run);
     const g = run.map.grid;
     const reach = new Set(Core.reachable(run));
     const W = 700, H = 640, top = 96, bottom = 592;
@@ -326,18 +339,83 @@
   }
   function nodeDone() {
     const r = Core.completeNode(run);
-    if (r === 'win') return endRun(true);
+    if (r === 'win') return atlasDone();
+    if (r === 'endless') { Core.nextEndless(run); return omenView(); }
     if (r === 'act') {
       saveRun();
+      const A = Core.actInfo(run);
       ui.show({
-        title: `Act ${run.act}: ${ACTS[run.act].name}`,
-        html: `<p>${esc(ACTS[run.act].sub)}. You catch your breath and heal to full.</p>`,
+        title: `Act ${run.act}: ${A.name}`,
+        html: `<p>${esc(A.sub)} of V. You catch your breath, heal to full and gain ${Core.ACT_HP} max HP.</p>`,
         button: 'Onward',
         onAction: () => { ui.hide(); mapView(true); },
       });
       return;
     }
     mapView();
+  }
+
+  // ---------- The atlas is finished: stop here, or go on into Endless ----------
+  function creditWin() {
+    if (run.credited) return;
+    run.credited = true;
+    meta.wins[run.hero] = (meta.wins[run.hero] || 0) + 1;
+    meta.unlocks.win1 = true;
+    meta.best = Math.max(meta.best, Core.score(run));
+    Arcade.flag('inkwell-win');
+    if (['inkblade', 'tidecaller', 'clocksmith'].every(h => meta.wins[h])) Arcade.flag('inkwell-all3');
+    saveMeta();
+  }
+  function atlasDone() {
+    view = 'done';
+    creditWin();
+    saveRun();
+    sfx.win();
+    show(`${runBar()}
+      <div class="sheet ending won">
+        <div class="end-art">${A.hero(run.hero, 130)}</div>
+        <h2>The atlas is yours!</h2>
+        <p class="ev-text">Every page is inked. But behind the last one there is another, and it has your name on it.</p>
+        <div class="rest-opts">
+          <button class="rest-opt" type="button" data-act="done-stop"><span>📕</span><b>Close the atlas</b><small>Finish with ${Core.score(run).toLocaleString()} points</small></button>
+          <button class="rest-opt" type="button" data-act="done-on"><span>♾️</span><b>Turn the page</b><small>Endless: keep this deck and keep scoring until you fall</small></button>
+        </div>
+      </div>`, 'v-done');
+    actions.done = {
+      'done-stop': () => { actions.done = null; endRun(true); },
+      'done-on': () => { actions.done = null; Core.nextEndless(run); omenView(); },
+    };
+  }
+  function omenView() {
+    view = 'omen';
+    const n = Core.depth(run), A0 = Core.actInfo(run);
+    meta.endless = Math.max(meta.endless || 0, n);
+    saveMeta();
+    Arcade.flag('inkwell-endless');
+    if (n >= 5) Arcade.flag('inkwell-endless5');
+    // Kept on the run, so reloading the page can't deal three different ones.
+    run.omenPick ||= Core.omenChoices(run);
+    saveRun();
+    sfx.page();
+    show(`${runBar()}
+      <div class="sheet omen" style="--acc:${A0.accent}">
+        <p class="section">Endless ${n}</p>
+        <h2>${esc(A0.name)}</h2>
+        <p>Choose an omen. The gift is yours now. The trouble stays for the rest of the run.</p>
+        <div class="omens">${run.omenPick.map(id => {
+          const o = OMENS[id];
+          return `<button type="button" class="omen-card" data-act="omen" data-id="${id}"><span>${A.icon(o.icon)}</span><b>${esc(o.name)}</b><small class="bad">${esc(o.bad)}</small><small class="good">${esc(o.good)}</small></button>`;
+        }).join('')}</div>
+      </div>`, 'v-omen');
+    actions.omen = {
+      omen: el => {
+        actions.omen = null;
+        delete run.omenPick;
+        Core.takeOmen(run, el.dataset.id);
+        sfx.buff();
+        mapView(true);
+      },
+    };
   }
 
   // ---------- Combat ----------
@@ -355,9 +433,9 @@
       const d = Core.attackValue(e, p, m.dmg);
       return { icon: d >= 20 ? '🗡️' : '⚔️', txt: m.hits > 1 ? `${d}×${m.hits}` : `${d}`, cls: 'atk' + (m.block || m.might ? ' plus' : '') };
     }
-    if (m.summon) return { icon: '✨', txt: '', cls: 'buff' };
+    if (m.summon) return { icon: '✨', txt: '', cls: 'buff' + (m.block ? ' plus' : '') };
     if (m.apply || m.add || m.addDraw || m.steal) return { icon: m.steal ? '💰' : '🌀', txt: '', cls: 'debuff' };
-    if (m.might || m.mightAll || m.enrage || m.rising || m.brambles) return { icon: '💪', txt: '', cls: 'buff' + (m.block ? ' plus' : '') };
+    if (m.might || m.mightAll || m.enrage || m.rising || m.brambles || m.metal) return { icon: '💪', txt: '', cls: 'buff' + (m.block ? ' plus' : '') };
     if (m.block || m.blockAll || m.shield) return { icon: '🛡️', txt: '', cls: 'def' };
     if (m.heal) return { icon: '💚', txt: '', cls: 'buff' };
     return { icon: '❔', txt: '', cls: '' };
@@ -367,6 +445,7 @@
     if (!e || !e.intent) return '';
     const m = e.intent.move, p = run.cb.p, bits = [];
     if (m.dmg) bits.push(`attack for <b>${Core.attackValue(e, p, m.dmg)}</b>${m.hits > 1 ? ` × ${m.hits}` : ''}`);
+    if (m.drain) bits.push('heal by the damage dealt');
     if (m.block) bits.push(`gain <b>${m.block}</b> Block`);
     if (m.blockAll) bits.push(`give every enemy <b>${m.blockAll}</b> Block`);
     if (m.shield) bits.push(`shield an ally for <b>${m.shield}</b>`);
@@ -375,6 +454,7 @@
     if (m.enrage) bits.push(`grow stronger whenever you play a Skill`);
     if (m.rising) bits.push(`gain more Might every turn`);
     if (m.brambles) bits.push(`grow <b>${m.brambles}</b> Brambles`);
+    if (m.metal) bits.push(`gain <b>${m.metal}</b> extra Block at the end of every turn`);
     if (m.apply) bits.push('give you ' + Object.entries(m.apply).map(([s, n]) => `<b>${n}</b> ${STATUS[s]?.name || s}`).join(', '));
     if (m.add || m.addDraw) bits.push('shuffle junk cards into your deck');
     if (m.heal) bits.push(`heal an ally for <b>${m.heal}</b>`);
@@ -397,7 +477,7 @@
   }
 
   function renderCombat(intro = false) {
-    const cb = run.cb, p = cb.p, act = ACTS[run.act];
+    const cb = run.cb, p = cb.p, act = Core.actInfo(run);
     const h = HEROES[run.hero];
     const tgt = selected && Core.needsTarget(selected);
     const live = { p, t: Core.alive(cb).length === 1 ? Core.alive(cb)[0] : null };
@@ -757,7 +837,7 @@
     view = 'event';
     const ev = EVENTS.find(e => e.id === id);
     const choices = ev.choices(run, Core.API);
-    const act = ACTS[run.act];
+    const act = Core.actInfo(run);
     show(`${runBar()}
       <div class="sheet event" style="--acc:${act.accent}">
         <div class="ev-art"><span>${A.icon(ev.icon)}</span></div>
@@ -815,19 +895,15 @@
   // ---------- End of run ----------
   function endRun(won) {
     run.over = true;
-    run.won = won;
+    // Falling in Endless still counts as a finished atlas.
+    run.won = run.won || won;
     const score = Core.score(run);
     clearRun();
-    const rec = { hero: run.hero, won, act: run.act, floor: Math.max(0, run.row + 1), score, daily: run.daily, t: Date.now() };
+    const deep = Core.depth(run);
+    const rec = { hero: run.hero, won, act: run.act, endless: deep, floor: Math.max(0, run.row + 1), score, daily: run.daily, t: Date.now() };
     meta.runs.push(rec);
     if (meta.runs.length > 30) meta.runs.splice(0, meta.runs.length - 30);
     meta.best = Math.max(meta.best, score);
-    if (won) {
-      meta.wins[run.hero] = (meta.wins[run.hero] || 0) + 1;
-      meta.unlocks.win1 = true;
-      Arcade.flag('inkwell-win');
-      if (HERO_LIST.every(h => meta.wins[h])) Arcade.flag('inkwell-all3');
-    }
     if (run.daily) { meta.daily[run.date || todayKey()] = score; Arcade.flag('inkwell-daily'); }
     saveMeta();
     hud();
@@ -837,11 +913,11 @@
     show(`<div class="sheet ending ${won ? 'won' : 'lost'}"><div class="end-art">${A.hero(ended.hero, 140)}</div><h2>${won ? 'The atlas is yours!' : 'The ink runs dry…'}</h2></div>`, 'v-end');
     setTimeout(() => Arcade.finish(ui, {
       score,
-      title: won ? 'Atlas complete!' : `Fell in Act ${ended.act}`,
+      title: won ? 'Atlas complete!' : deep ? `Fell in Endless ${deep}` : `Fell in Act ${ended.act}`,
       html: `<table class="ink-table">
         <tr><td>Floors climbed</td><td>${s.floors}</td></tr>
         <tr><td>Elites beaten</td><td>${s.elites}</td></tr>
-        <tr><td>Bosses beaten</td><td>${s.bosses}/3</td></tr>
+        <tr><td>Bosses beaten</td><td>${s.bosses}${deep ? '' : `/${LAST_ACT}`}</td></tr>
         <tr><td>Enemies defeated</td><td>${s.kills}</td></tr>
         <tr><td>Biggest hit</td><td>${s.maxHit}</td></tr>
         <tr><td>Deck</td><td>${ended.deck.length} cards · ${ended.relics.length} curios</td></tr>
@@ -865,7 +941,15 @@
       case 'hero': pickHero = el.dataset.id; sfx.click(); titleView(); break;
       case 'new': startRun(false); break;
       case 'daily': startRun(true); break;
-      case 'continue': { run = Arcade.load(RUN_KEY, null); if (run) mapView(true); else titleView(); break; }
+      case 'continue': {
+        run = Arcade.load(RUN_KEY, null);
+        if (!run) { titleView(); break; }
+        Core.migrate(run);
+        if (run.won && !run.endless) atlasDone();
+        else if (run.omenPick) omenView();
+        else mapView(true);
+        break;
+      }
       case 'howto': howTo(); break;
       case 'go': {
         const node = el.dataset.boss ? run.map.boss : Core.nodeAt(run, +el.dataset.r, +el.dataset.c);
@@ -910,7 +994,8 @@
   Arcade.onBlur?.(() => { if (run && !run.cb) saveRun(); });
 
   // Exposed for automated smoke tests.
-  window.__inkwell = { get run() { return run; }, get view() { return view; }, clickCard, endTurn, startRun, goNode, playCard, get busy() { return busy; } };
+  window.__inkwell = { get run() { return run; }, get view() { return view; }, clickCard, endTurn, startRun, goNode, playCard, nodeDone, atlasDone, omenView, mapView,
+    load(r) { run = r; }, startFight, get busy() { return busy; } };
 
   titleView();
   if (!meta.seen) { meta.seen = true; saveMeta(); howTo(); }

@@ -1,7 +1,9 @@
 /* Outpost Rush: capture every outpost on the map. Your outposts train troops over time; send
    half of them (or all, with Shift) marching to another outpost. They reinforce your own, or
    fight whoever holds it, and take it if they outnumber the defenders. Squads that meet on the
-   road fight too. Twelve levels against one to three rival armies. */
+   road fight too. Eighteen levels against one to three rival armies, then
+   Endless: new maps for ever, each a little meaner. From level 13, towers shoot at enemy squads
+   that march past and stables send theirs out faster. */
 (() => {
   const ID = 'outpost-rush';
   const W = 960, H = 540, TAU = Math.PI * 2;
@@ -27,14 +29,33 @@
     { name: 'Camp', r: 20, rate: 0.55, cap: 40 },
     { name: 'Fort', r: 27, rate: 0.85, cap: 70 },
     { name: 'Castle', r: 35, rate: 1.25, cap: 110 },
+    { name: 'Tower', r: 24, rate: 0.5, cap: 50, range: 105 },
+    { name: 'Stable', r: 24, rate: 0.7, cap: 60, speed: 1.7 },
   ];
+  const TOWER_EVERY = 0.7;    // seconds between a tower's shots; each one takes out a soldier
   // Levels: rival armies, how sharp they are, and how many outposts.
-  const LEVELS = Array.from({ length: 12 }, (_, i) => ({
-    n: i + 1, rivals: i < 3 ? 1 : i < 7 ? 2 : 3, think: Math.max(0.7, 2.4 - i * 0.15), greed: 0.45 + i * 0.04, posts: 10 + Math.min(8, Math.floor(i * 0.8)), seed: 1000 + i * 77,
-  }));
+  // i counts from 0. Levels 1-18 are the campaign; anything past that is Endless. The special
+  // outposts and the rivals' head start begin at level 13.
+  const CAMPAIGN = 18;
+  // Map seeds picked with tools/outpost-rush-sim: on an unlucky map you are boxed in from the start,
+  // so these are ones where good play wins.
+  const SEEDS = { 8: 42003, 10: 52005, 11: 57000, 12: 62003, 13: 67000, 14: 72005, 15: 77091, 16: 82032, 17: 87027 };
+  const ENDLESS = [200252, 200474, 200554, 200616, 200631, 200645, 200703, 200740, 200806, 200877, 200919, 200959, 201046, 201075, 201092, 201245, 201328, 201382, 201515, 201696];
+  const NAMES = { 12: 'Watchtowers', 13: 'Fast Horses', 14: 'Crossroads', 15: 'The Long Siege', 16: 'Iron Ring', 17: 'Crown of Banners' };
+  const levelDef = i => ({
+    n: i + 1, rivals: i < 3 ? 1 : i < 7 ? 2 : i === 12 || i === 13 ? 2 : 3, think: i < 7 ? 2.4 - i * 0.15 : Math.max(0.8, 2.5 - (i - 7) * 0.05), greed: Math.min(1.1, 0.45 + i * 0.04),
+    // Several rivals at once used to gang up on you, so from level 4 they care less about who owns
+    // a target and you start with a bigger garrison.
+    grudge: i < 3 ? 8 : 0, start: i < 3 ? 30 : i < 7 ? 45 : 55, posts: 10 + Math.min(8, Math.floor(i * 0.8)), seed: i >= CAMPAIGN ? ENDLESS[(i - CAMPAIGN) % ENDLESS.length] : SEEDS[i] || 1000 + i * 77,
+    special: i < 12 ? 0 : i === 12 ? 3 : i === 13 ? 4 : 5,
+    edge: i < 12 ? 0 : i < CAMPAIGN ? (i - 11) * 2 : 12 + (i - CAMPAIGN) * 0.75,
+  });
+  const title = i => (i >= CAMPAIGN ? `Endless ${i - CAMPAIGN + 1}` : `Level ${i + 1}${NAMES[i] ? ` · ${NAMES[i]}` : ''}`);
 
-  let posts = [], squads = [], state = 'menu', level = 0, time = 0, sel = new Set(), drag = null, hover = null, sendAll = false, bots = [];
-  let unlocked = Arcade.load(SAVE, 1);
+  let posts = [], squads = [], state = 'menu', level = 0, time = 0, sel = new Set(), drag = null, hover = null, sendAll = false, bots = [], shots = [];
+  let unlocked = Math.max(1, Arcade.load(SAVE, 1));
+  // Before level 13 existed, beating level 12 left the counter at 12; the achievement remembers it.
+  if (unlocked === 12 && Arcade.load('stats', {})?.flags?.['outpost-rush-all']) unlocked = 13;
 
   // ---------- Map ----------
 
@@ -43,9 +64,10 @@
     posts = [];
     // Home bases first, in opposite corners-ish, then the rest spread out.
     const homes = [[110, 410], [850, 130], [850, 410], [110, 130]].slice(0, lv.rivals + 1);
-    homes.forEach(([x, y], s) => posts.push({ x, y, kind: KINDS[2], owner: s, troops: 30, t: 0, pulse: 0 }));
+    homes.forEach(([x, y], s) => posts.push({ x, y, kind: KINDS[2], owner: s, troops: s ? Math.round(30 + lv.edge) : lv.start, t: 0, pulse: 0 }));
     for (let k = 0; posts.length < lv.posts && k < 2000; k++) {
-      const kind = KINDS[rng() < 0.5 ? 0 : rng() < 0.75 ? 1 : 2];
+      let kind = KINDS[rng() < 0.5 ? 0 : rng() < 0.75 ? 1 : 2];
+      if (lv.special && rng() < 0.34) kind = KINDS[lv.special === 5 ? (rng() < 0.5 ? 3 : 4) : lv.special];
       const x = 60 + rng() * (W - 120), y = 70 + rng() * (H - 120);
       if (posts.some(p => Math.hypot(p.x - x, p.y - y) < p.kind.r + kind.r + 60)) continue;
       posts.push({ x, y, kind, owner: -1, troops: Math.round(6 + rng() * (8 + kind.r * 0.6)), t: 0, pulse: 0 });
@@ -60,7 +82,7 @@
     if (n < 1) return;
     from.troops -= n;
     const d = Math.hypot(to.x - from.x, to.y - from.y);
-    squads.push({ owner: from.owner, n, from, to, x: from.x, y: from.y, d, t: from.kind.r / d, wob: R(0, TAU) });
+    squads.push({ owner: from.owner, n, from, to, x: from.x, y: from.y, d, t: from.kind.r / d, wob: R(0, TAU), v: MARCH * (from.kind.speed || 1) });
     if (from.owner === 0) Arcade.tone({ freq: 330, to: 440, dur: 0.08, type: 'triangle', vol: 0.03 });
   }
 
@@ -100,7 +122,7 @@
   function botThink(b) {
     const mine = posts.filter(p => p.owner === b.side);
     if (!mine.length) return;
-    const lv = LEVELS[level];
+    const lv = levelDef(level);
     // Incoming threats against each of our outposts.
     const threat = new Map();
     for (const q of squads) if (q.to.owner === b.side && q.owner !== b.side) threat.set(q.to, (threat.get(q.to) || 0) + q.n);
@@ -122,7 +144,7 @@
         const need = t.troops + grow + 2;
         const enRoute = squads.filter(q => q.owner === b.side && q.to === t).reduce((s, q) => s + q.n, 0);
         if (avail + enRoute < need) continue;
-        const sc = (t.kind.rate * 30 + (t.owner === 0 ? 8 * lv.greed : 0) - t.troops) / (d + 80) - (t.owner < 0 ? 0 : 0.02);
+        const sc = ((t.kind.range || t.kind.speed ? 0.9 : t.kind.rate) * 30 + (t.owner === 0 ? lv.grudge * lv.greed : 0) - t.troops) / (d + 80) - (t.owner < 0 ? 0 : 0.02);
         if (sc > bs) { bs = sc; best = [src, t]; }
       }
     }
@@ -132,10 +154,10 @@
   // ---------- Flow ----------
 
   function startLevel(n) {
-    level = clamp(n, 0, LEVELS.length - 1);
-    const lv = LEVELS[level];
+    level = Math.max(0, n);
+    const lv = levelDef(level);
     makeMap(lv);
-    squads = []; sel.clear(); drag = null; fx.clear();
+    squads = []; shots = []; sel.clear(); drag = null; fx.clear();
     bots = Array.from({ length: lv.rivals }, (_, i) => ({ side: i + 1, t: 1.5 + i * 0.4 }));
     time = 0;
     state = 'play';
@@ -148,14 +170,27 @@
     for (const p of posts) {
       p.pulse = Math.max(0, p.pulse - dt);
       if (p.owner < 0) continue;
+      if (p.kind.range) {
+        p.cool = (p.cool || 0) - dt;
+        if (p.cool <= 0) {
+          const q = squads.find(q => q.owner !== p.owner && q.n > 0 && Math.hypot(q.x - p.x, q.y - p.y) < p.kind.range);
+          if (q) {
+            p.cool = TOWER_EVERY;
+            q.n--;
+            shots.push({ x: p.x, y: p.y - p.kind.r, tx: q.x, ty: q.y, t: 0 });
+          }
+        }
+      }
       if (p.troops < p.kind.cap) {
         p.t += dt * p.kind.rate;
         while (p.t >= 1) { p.t -= 1; p.troops++; }
       } else if (p.troops > p.kind.cap + 0.5) p.troops -= dt * 0.5 * (p.troops - p.kind.cap);
     }
+    for (const s of shots) s.t += dt;
+    shots = shots.filter(s => s.t < 0.22);
     // Squads march; opposing squads that meet fight it out.
     for (const q of squads) {
-      q.t += MARCH * dt / q.d;
+      q.t += q.v * dt / q.d;
       q.x = q.from.x + (q.to.x - q.from.x) * q.t;
       q.y = q.from.y + (q.to.y - q.from.y) * q.t;
     }
@@ -169,7 +204,7 @@
     }
     for (const q of squads) if (q.n > 0 && q.t >= 1 - q.to.kind.r / q.d) { arrive(q); q.n = 0; }
     squads = squads.filter(q => q.n > 0);
-    for (const b of bots) { b.t -= dt; if (b.t <= 0) { b.t = LEVELS[level].think * R(0.7, 1.3); botThink(b); } }
+    for (const b of bots) { b.t -= dt; if (b.t <= 0) { b.t = levelDef(level).think * R(0.7, 1.3); botThink(b); } }
     for (const id of [...sel]) if (posts[id]?.owner !== 0) sel.delete(id);
     // Win or lose.
     const alive = s => posts.some(p => p.owner === s) || squads.some(q => q.owner === s);
@@ -187,7 +222,7 @@
     if (!won) {
       Arcade.countPlay();
       ui.show({
-        title: 'Overrun!', html: `<p>Level ${level + 1} · held out ${Math.floor(time)} s</p><div class="menu"><button class="btn secondary" type="button" data-menu>Levels</button></div>`,
+        title: 'Overrun!', html: `<p>${title(level)} · held out ${Math.floor(time)} s</p><div class="menu"><button class="btn secondary" type="button" data-menu>Levels</button></div>`,
         button: 'Try again', onAction: () => startLevel(level), onRender: p => p.querySelector('[data-menu]').addEventListener('click', showMenu),
       });
       return;
@@ -195,18 +230,20 @@
     const troops = posts.filter(p => p.owner === 0).reduce((s, p) => s + p.troops, 0);
     const timeBonus = Math.max(0, Math.round((240 - time) * 5));
     const score = 400 + (level + 1) * 250 + timeBonus + Math.round(troops);
-    if (level + 2 > unlocked) { unlocked = Math.min(LEVELS.length, level + 2); Arcade.save(SAVE, unlocked); }
+    if (level + 2 > unlocked) { unlocked = level + 2; Arcade.save(SAVE, unlocked); }
     Arcade.flag('outpost-rush-win');
     if (level + 1 >= 6) Arcade.flag('outpost-rush-six');
     if (level + 1 >= 12) Arcade.flag('outpost-rush-all');
+    if (level + 1 >= CAMPAIGN) Arcade.flag('outpost-rush-campaign');
+    if (level + 1 >= CAMPAIGN + 5) Arcade.flag('outpost-rush-endless');
     if (time < 90) Arcade.flag('outpost-rush-blitz');
     [523, 659, 784, 1047].forEach((f, i) => Arcade.tone({ freq: f, dur: 0.15, type: 'triangle', vol: 0.05, delay: i * 0.08 }));
     Arcade.finish(ui, {
       score,
-      title: `Level ${level + 1} conquered!`,
+      title: `${title(level)} conquered!`,
       lines: [`${Math.floor(time)} s · ${Math.round(troops)} troops left · time bonus ${timeBonus}`],
-      button: level + 1 < LEVELS.length ? 'Next level' : 'Play again',
-      onAction: () => startLevel(level + 1 < LEVELS.length ? level + 1 : level),
+      button: level + 1 === CAMPAIGN ? 'On to Endless' : 'Next level',
+      onAction: () => startLevel(level + 1),
     });
     const panel = overlayEl.querySelector('.panel');
     if (panel && !(typeof Versus !== 'undefined' && Versus.active())) {
@@ -270,7 +307,7 @@
     if (state !== 'play' || (typeof Versus !== 'undefined' && Versus.active())) return;
     state = 'paused';
     ui.show({
-      title: 'Paused', html: `<p>Level ${level + 1}</p><div class="menu"><button class="btn secondary" type="button" data-menu>Levels</button></div>`,
+      title: 'Paused', html: `<p>${title(level)}</p><div class="menu"><button class="btn secondary" type="button" data-menu>Levels</button></div>`,
       button: 'Resume', onAction: () => { state = 'play'; ui.hide(); }, onRender: p => p.querySelector('[data-menu]').addEventListener('click', showMenu),
     });
   }
@@ -313,14 +350,25 @@
     }
     ctx.fillStyle = Gfx.shade(s.color, -0.15);
     ctx.beginPath(); ctx.ellipse(x, y - 1, r * 0.62, r * 0.48, 0, 0, TAU); ctx.fill();
-    // Keep tower for forts and castles.
-    if (p.kind !== KINDS[0]) {
+    if (p.kind.range) {
+      // Towers: a tall keep, with a ring showing how far it shoots.
+      ctx.strokeStyle = Gfx.alpha(s.color, p.owner < 0 ? 0.45 : 0.85); ctx.lineWidth = 2; ctx.setLineDash([3, 7]);
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.kind.range, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = s.dark; Gfx.roundRect(ctx, x - 8, y - r * 1.35, 16, r * 1.1, 3); ctx.fill();
+      ctx.fillStyle = Gfx.shade(s.color, 0.15); ctx.beginPath(); ctx.moveTo(x - 12, y - r * 1.3); ctx.lineTo(x, y - r * 1.85); ctx.lineTo(x + 12, y - r * 1.3); ctx.fill();
+      ctx.fillStyle = '#ffe9a8'; ctx.fillRect(x - 2, y - r * 1.1, 4, 7);
+    } else if (p.kind.speed) {
+      // Stables: a barn roof and a horseshoe.
+      ctx.fillStyle = '#7a4a2a'; ctx.fillRect(x - 12, y - r * 0.85, 24, 13);
+      ctx.fillStyle = Gfx.shade(s.color, 0.15); ctx.beginPath(); ctx.moveTo(x - 16, y - r * 0.8); ctx.lineTo(x, y - r * 1.35); ctx.lineTo(x + 16, y - r * 0.8); ctx.fill();
+      ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y - r * 0.62, 4, Math.PI * 0.85, Math.PI * 2.15); ctx.stroke();
+    } else if (p.kind !== KINDS[0]) {
       ctx.fillStyle = s.dark; Gfx.roundRect(ctx, x - r * 0.22, y - r * 0.6, r * 0.44, r * 0.5, 3); ctx.fill();
       ctx.fillStyle = Gfx.shade(s.color, 0.1); Gfx.roundRect(ctx, x - r * 0.26, y - r * 0.68, r * 0.52, r * 0.14, 2); ctx.fill();
     }
     // Flag.
     ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1.5;
-    const fy = y - r * (p.kind === KINDS[0] ? 0.5 : 0.95);
+    const fy = y - r * (p.kind === KINDS[0] ? 0.5 : p.kind.range ? 1.8 : p.kind.speed ? 1.3 : 0.95);
     ctx.beginPath(); ctx.moveTo(x, fy); ctx.lineTo(x, fy - 16); ctx.stroke();
     ctx.fillStyle = s.color;
     ctx.beginPath(); ctx.moveTo(x, fy - 16); ctx.lineTo(x + 11, fy - 13 + Math.sin(time * 6 + i) * 1.5); ctx.lineTo(x, fy - 9); ctx.fill();
@@ -367,6 +415,11 @@
     }
     posts.forEach((p, i) => drawPost(p, i));
     for (const q of squads) drawSquad(q);
+    for (const s of shots) {
+      const k = s.t / 0.22, x = s.x + (s.tx - s.x) * k, y = s.y + (s.ty - s.y) * k;
+      ctx.strokeStyle = '#fff3b0'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - (s.tx - s.x) * 0.15, y - (s.ty - s.y) * 0.15); ctx.stroke();
+    }
     fx.draw(ctx);
     floats.draw(ctx);
     ctx.restore();
@@ -377,9 +430,9 @@
     let x = 200;
     Gfx.card(ctx, 196, 8, 568, 18, { r: 9 });
     tot.forEach((t, s) => { if (!t) return; const w = t / sum * 560; ctx.fillStyle = SIDES[s].color; ctx.fillRect(x, 12, w, 10); x += w; });
-    Gfx.text(ctx, `Level ${level + 1}`, 16, 18, { size: 14, align: 'left' });
+    Gfx.text(ctx, title(level), 16, 18, { size: level > 11 && level < CAMPAIGN ? 11 : 14, align: 'left' });
     Gfx.text(ctx, `Send: ${sendAll ? 'all (T)' : 'half (T)'}`, W - 16, 18, { size: 12, align: 'right', color: sendAll ? '#ffd23f' : '#e0e6f0' });
-    if (state === 'play' && time < 8) Gfx.text(ctx, 'Click your blue outpost, then click a target (or drag between them)', W / 2, H - 18, { size: 14 });
+    if (state === 'play' && time < 8) Gfx.text(ctx, level === 12 ? 'Towers shoot enemy squads inside their ring. March around them, or take them' : level === 13 ? 'Squads sent from a stable march much faster' : 'Click your blue outpost, then click a target (or drag between them)', W / 2, H - 18, { size: 14 });
   }
 
   function updateHud() {
@@ -390,13 +443,14 @@
 
   function menuHtml() {
     return `<p>Capture every outpost. Yours train troops over time: click one (or several), then click a target to send <b>half</b> their troops. Hold <b>Shift</b> or press <b>T</b> to send them all.</p>
-      <p style="font-size:13px;color:var(--muted)">Troops reinforce your own outposts and fight everyone else's. Squads that meet on the road fight too. Castles train fastest. <b>A</b> picks all your outposts.</p>
-      <div class="row" style="flex-wrap:wrap;gap:6px;justify-content:center">${LEVELS.map((l, i) => `<button class="btn ${i + 1 === Math.min(unlocked, LEVELS.length) ? '' : 'secondary'}" type="button" data-level="${i}" ${i + 1 > unlocked ? 'disabled' : ''} style="min-width:52px">${i + 1 > unlocked ? '🔒' : i + 1}</button>`).join('')}</div>`;
+      <p style="font-size:13px;color:var(--muted)">Troops reinforce your own outposts and fight everyone else's. Squads that meet on the road fight too. Castles train fastest; from level 13, <b>towers</b> shoot passing enemies and <b>stables</b> send fast squads. <b>A</b> picks all your outposts.</p>
+      <div class="row" style="flex-wrap:wrap;gap:6px;justify-content:center">${Array.from({ length: CAMPAIGN }, (_, i) => `<button class="btn ${i + 1 === unlocked ? '' : 'secondary'}" type="button" data-level="${i}" ${i + 1 > unlocked ? 'disabled' : ''} style="min-width:52px">${i + 1 > unlocked ? '🔒' : i + 1}</button>`).join('')}
+      <button class="btn ${unlocked > CAMPAIGN ? '' : 'secondary'}" type="button" data-level="${Math.max(CAMPAIGN, unlocked - 1)}" ${unlocked > CAMPAIGN ? '' : 'disabled'}>${unlocked > CAMPAIGN ? `♾️ ${title(unlocked - 1)}` : '🔒 Endless'}</button></div>`;
   }
-  const intro = () => ({ title: '🏰 Outpost Rush', html: menuHtml(), button: `Play level ${Math.min(unlocked, LEVELS.length)}`, onAction: () => startLevel(Math.min(unlocked, LEVELS.length) - 1), onRender: p => p.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => startLevel(+b.dataset.level))) });
+  const intro = () => ({ title: '🏰 Outpost Rush', html: menuHtml(), button: `Play ${title(unlocked - 1)}`, onAction: () => startLevel(unlocked - 1), onRender: p => p.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => startLevel(+b.dataset.level))) });
   function showMenu() {
     state = 'menu';
-    makeMap(LEVELS[Math.min(unlocked, LEVELS.length) - 1]);
+    makeMap(levelDef(unlocked - 1));
     squads = [];
     ui.show(intro());
     updateHud();
@@ -413,7 +467,7 @@
     requestAnimationFrame(frame);
   }
 
-  makeMap(LEVELS[Math.min(unlocked, LEVELS.length) - 1]);
+  makeMap(levelDef(unlocked - 1));
   updateHud();
   // Online duel: both players race through the same level 3 map.
   Versus.attach({ ui, start: () => startLevel(2), score: () => 0, intro: intro() });

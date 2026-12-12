@@ -14,8 +14,12 @@
     pyro: { name: 'Pyro', color: '#ff9f43', faces: [F('fire', 2), F('fire', 2), F('fire', 3), F('atk', 2), F('blank'), F('blank')] },
     rogue: { name: 'Rogue', color: '#b388ff', faces: [F('pierce', 3), F('pierce', 3), F('pierce', 4), F('gold', 2), F('atk', 2), F('blank')] },
     gambler: { name: 'Gambler', color: '#ffd23f', faces: [F('gold', 3), F('gold', 3), F('wild'), F('wild'), F('atk', 5), F('blank')] },
+    frost: { name: 'Frost', color: '#7fe3ff', faces: [F('chill', 3), F('chill', 3), F('chill', 4), F('atk', 2), F('def', 2), F('blank')] },
+    paladin: { name: 'Paladin', color: '#f4e08a', faces: [F('def', 3), F('def', 3), F('heal', 3), F('heal', 2), F('atk', 3), F('blank')] },
+    berserker: { name: 'Berserker', color: '#d63a3a', faces: [F('atk', 5), F('atk', 5), F('atk', 6), F('blank'), F('blank'), F('blank')] },
+    alchemist: { name: 'Alchemist', color: '#4fd6b0', faces: [F('fire', 3), F('pierce', 3), F('heal', 3), F('chill', 3), F('gold', 3), F('wild')] },
   };
-  const LOOT_DICE = ['warrior', 'guardian', 'healer', 'pyro', 'rogue', 'gambler'];
+  const LOOT_DICE = ['warrior', 'guardian', 'healer', 'pyro', 'rogue', 'gambler', 'frost', 'paladin', 'berserker', 'alchemist'];
 
   const CHARMS = {
     clover: { name: 'Lucky Clover', desc: '+1 reroll every turn' },
@@ -28,10 +32,18 @@
     heart: { name: 'Big Heart', desc: '+15 max HP' },
     whet: { name: 'Whetstone', desc: 'Every sword face +1' },
     wind: { name: 'Second Wind', desc: 'Once a fight, survive a killing blow at 1 HP' },
+    icicle: { name: 'Icicle', desc: 'Chill also hits for half its value' },
+    patch: { name: 'Patchwork Cloak', desc: 'Every blank face gives 2 block' },
+    purse: { name: 'Deep Purse', desc: 'Merchant prices are 25% lower' },
+    anvil: { name: 'Pocket Anvil', desc: 'Every boss you beat sharpens a random die' },
+    broth: { name: 'Hot Broth', desc: 'Heal 5 after every fight' },
+    drum: { name: 'War Drum', desc: 'Sword faces +1 for every 2 turns in a fight' },
+    crown: { name: 'Cracked Crown', desc: 'Four of a kind is ×2.5' },
   };
 
   // Intents: what the enemy will do next, shown in advance.
-  const I = (t, v = 0) => ({ t, v });
+  // multi: n hits, and power-ups count on each one. frost: one fewer reroll next turn. steal: gold.
+  const I = (t, v = 0, n = 1) => ({ t, v, n });
   const ACTS = [
     {
       name: 'The Caverns', bg: ['#1a1622', '#2b2233'],
@@ -39,7 +51,9 @@
         { name: 'Slime', hp: 18, color: '#7ed957', shape: 'blob', moves: [I('atk', 5), I('atk', 5), I('def', 4)] },
         { name: 'Cave Bat', hp: 13, color: '#9a8cff', shape: 'bat', moves: [I('atk', 3), I('atk', 3), I('atk', 6)] },
         { name: 'Goblin', hp: 22, color: '#a3c45a', shape: 'imp', moves: [I('atk', 6), I('def', 5), I('atk', 7)] },
+        { name: 'Cave Crab', hp: 20, color: '#ff9a7a', shape: 'crab', moves: [I('def', 6), I('multi', 3, 2), I('atk', 6)] },
       ],
+      boss2: { name: 'Spider Queen', hp: 46, color: '#b06ad9', shape: 'spider', moves: [I('multi', 3, 3), I('curse'), I('atk', 9), I('buff', 1)] },
       boss: { name: 'Ogre Chief', hp: 52, color: '#c98d5a', shape: 'brute', moves: [I('atk', 8), I('def', 8), I('buff', 2), I('atk', 11)] },
     },
     {
@@ -48,7 +62,9 @@
         { name: 'Skeleton', hp: 34, color: '#e8e4d8', shape: 'imp', moves: [I('atk', 9), I('def', 7), I('atk', 10)] },
         { name: 'Wraith', hp: 30, color: '#8fd3ff', shape: 'ghost', moves: [I('curse'), I('atk', 11), I('atk', 9)] },
         { name: 'Ghoul', hp: 42, color: '#9bb07a', shape: 'blob', moves: [I('atk', 9), I('heal', 9), I('atk', 12)] },
+        { name: 'Grave Robber', hp: 36, color: '#c9a35a', shape: 'imp', moves: [I('steal', 12), I('atk', 11), I('multi', 5, 2)] },
       ],
+      boss2: { name: 'Bone Colossus', hp: 145, color: '#e8dcc0', shape: 'brute', moves: [I('def', 12), I('atk', 18), I('multi', 6, 3), I('buff', 2)] },
       boss: { name: 'The Lich', hp: 130, color: '#c39bff', shape: 'ghost', moves: [I('curse'), I('atk', 15), I('def', 14), I('buff', 3), I('atk', 17)] },
     },
     {
@@ -58,10 +74,33 @@
         { name: 'Stone Golem', hp: 72, color: '#9aa3ad', shape: 'brute', moves: [I('def', 16), I('atk', 18), I('def', 12)] },
         { name: 'Shade', hp: 52, color: '#6b5b95', shape: 'ghost', moves: [I('curse'), I('atk', 17), I('atk', 16)] },
       ],
-      boss: { name: 'Abyss Wyrm', hp: 250, color: '#ff4d6d', shape: 'wyrm', moves: [I('atk', 20), I('buff', 4), I('def', 22), I('atk', 26), I('curse')] },
+      boss: { name: 'Abyss Wyrm', hp: 225, color: '#ff4d6d', shape: 'wyrm', moves: [I('atk', 20), I('buff', 4), I('def', 22), I('atk', 26), I('curse')] },
+    },
+    {
+      name: 'The Frost Vault', bg: ['#0c1a2a', '#1d4058'],
+      foes: [
+        { name: 'Ice Wolf', hp: 66, color: '#bfe6ff', shape: 'wolf', moves: [I('multi', 8, 2), I('buff', 2), I('atk', 18)] },
+        { name: 'Snow Golem', hp: 88, color: '#e6f2fa', shape: 'brute', moves: [I('def', 18), I('atk', 21), I('frost')] },
+        { name: 'Frost Witch', hp: 62, color: '#8f9dff', shape: 'ghost', moves: [I('frost'), I('atk', 19), I('curse'), I('atk', 20)] },
+      ],
+      boss: { name: 'Glacier King', hp: 255, color: '#7fc8ff', shape: 'brute', crown: true, moves: [I('frost'), I('atk', 24), I('def', 24), I('multi', 9, 3), I('buff', 4)] },
+      boss2: { name: 'Rime Drake', hp: 240, color: '#5fe0e0', shape: 'wyrm', moves: [I('multi', 8, 3), I('frost'), I('atk', 29), I('heal', 18)] },
+    },
+    {
+      name: 'The Clockwork Heart', bg: ['#1f140a', '#54321a'],
+      foes: [
+        { name: 'Brass Beetle', hp: 82, color: '#e0a94a', shape: 'crab', moves: [I('def', 20), I('multi', 8, 2), I('atk', 21)] },
+        { name: 'Wind-up Knight', hp: 92, color: '#b8c4d4', shape: 'robot', moves: [I('buff', 3), I('atk', 19), I('atk', 22)] },
+        { name: 'Gear Mimic', hp: 78, color: '#c97a4a', shape: 'mimic', moves: [I('steal', 25), I('multi', 6, 3), I('curse'), I('atk', 23)] },
+      ],
+      boss: { name: 'The Dice Maker', hp: 310, color: '#ffd23f', shape: 'die', moves: [I('curse'), I('multi', 6, 4), I('def', 26), I('atk', 30), I('buff', 3)] },
+      boss2: { name: 'Titan Engine', hp: 340, color: '#ff8a4a', shape: 'robot', crown: true, moves: [I('def', 24), I('buff', 4), I('atk', 26), I('multi', 10, 2), I('frost')] },
     },
   ];
-  // Floor plan per act: fight, fight, shop, boss. After floor 12 the acts repeat, harder every loop.
+  // Floor plan per act: fight, fight, shop, boss. After floor 20 the acts repeat for ever, with
+  // everything raised to the last act's strength (LOOP) and then growing every floor.
+  const DEPTH = ACTS.length * 4;
+  const LOOP = { hp: [6.2, 2.7, 1.45, 1.1, 1], hit: [2.6, 1.6, 1.15, 1.02, 1] };
   const PLAN = ['fight', 'fight', 'shop', 'boss'];
 
   const canvas = document.getElementById('game');
@@ -113,28 +152,30 @@
     return { type, faces: DICE[type].faces.map(f => ({ ...f })), sharp: 0 };
   }
   const has = c => run.charms.includes(c);
-  const loop = () => Math.floor(run.floor / 12);
-  const act = () => ACTS[Math.floor((run.floor % 12) / 4)];
+  const loop = () => Math.floor((run.floor - 1) / DEPTH);
+  const act = () => ACTS[Math.floor(((run.floor - 1) % DEPTH) / 4)];
   const kind = () => PLAN[run.floor % 4];
 
   function nextFloor() {
     run.floor++;
     const k = PLAN[(run.floor - 1) % 4];
-    const A = ACTS[Math.floor(((run.floor - 1) % 12) / 4)];
+    const A = act();
     if (k === 'shop') return openShop();
-    const base = k === 'boss' ? A.boss : Arcade.pick(A.foes);
-    // Past floor 12 every floor is tougher than the last.
-    const past = Math.max(0, run.floor - 12);
-    const actNo = Math.floor(((run.floor - 1) % 12) / 4);
-    const scale = Math.pow(1.14, past) * (1 + 0.2 * actNo), hit = Math.pow(1.08, past) * (1 + 0.15 * actNo);
+    const base = k === 'boss' ? (A.boss2 && Math.random() < 0.5 ? A.boss2 : A.boss) : Arcade.pick(A.foes);
+    // Past the last act every floor is tougher than the one before.
+    const past = Math.max(0, run.floor - DEPTH);
+    const actNo = ACTS.indexOf(A);
+    const scale = past ? Math.pow(1.1, past) * 1.8 * LOOP.hp[actNo] : 1 + 0.2 * actNo;
+    const hit = past ? Math.pow(1.06, past) * 1.6 * LOOP.hit[actNo] : 1 + 0.15 * actNo;
     // A little tougher on the second fight of each act.
     const step = (run.floor - 1) % 4 === 1 ? 1.15 : 1;
     foe = {
-      ...base, max: Math.round(base.hp * scale * step), hp: Math.round(base.hp * scale * step), block: 0, str: 0, burn: 0,
-      moves: base.moves.map(m => ({ ...m, v: Math.round(m.v * hit * (m.t === 'atk' ? step : 1)) })), mi: 0, boss: k === 'boss', wind: has('wind'),
+      ...base, max: Math.round(base.hp * scale * step), hp: Math.round(base.hp * scale * step), block: 0, str: 0, burn: 0, chill: 0, turns: 0,
+      moves: base.moves.map(m => ({ ...m, v: m.t === 'steal' ? m.v : Math.round(m.v * hit * (m.t === 'atk' ? step : 1)) })), mi: 0, boss: k === 'boss', wind: has('wind'),
     };
     run.block = has('iron') ? 6 : 0;
     run.locked = -1;
+    run.frozen = false;
     run.windUsed = false;
     log = `Floor ${run.floor}: ${foe.boss ? 'BOSS · ' : ''}${foe.name} appears!`;
     startTurn();
@@ -145,7 +186,9 @@
 
   function startTurn() {
     state = 'roll';
-    rerolls = REROLLS + (has('clover') ? 1 : 0);
+    foe.turns++;
+    rerolls = Math.max(0, REROLLS + (has('clover') ? 1 : 0) - (run.frozen ? 1 : 0));
+    run.frozen = false;
     picked = new Set();
     dice = run.dice.map((d, i) => ({ die: d, face: null, rolling: 0, locked: i === run.locked }));
     for (const d of dice) if (!d.locked) roll(d);
@@ -181,6 +224,7 @@
       if (f.t === 'blank') continue;
       let v = f.v;
       if (f.t === 'atk' && has('whet')) v++;
+      if (f.t === 'atk' && has('drum')) v += Math.floor((foe.turns - 1) / 2);
       if (f.t === 'fire' && has('ember')) v++;
       if (f.t === 'gold' && has('idol')) v *= 2;
       sums[f.t] = (sums[f.t] || 0) + v;
@@ -188,9 +232,13 @@
     }
     const combos = {};
     for (const t of Object.keys(sums)) {
-      const m = n[t] >= 4 ? 2 : n[t] >= 3 ? 1.5 : n[t] === 2 && has('combo') ? 1.25 : 1;
+      const m = n[t] >= 4 ? (has('crown') ? 2.5 : 2) : n[t] >= 3 ? 1.5 : n[t] === 2 && has('combo') ? 1.25 : 1;
       if (m > 1) combos[t] = m;
       sums[t] = Math.floor(sums[t] * m);
+    }
+    if (has('patch')) {
+      const blanks = faces.filter(f => f.t === 'blank').length;
+      if (blanks) sums.def = (sums.def || 0) + blanks * 2;
     }
     return { sums, combos };
   }
@@ -202,7 +250,7 @@
     // Sword damage goes through block first; pierce ignores it.
     const absorbed = Math.min(foe.block, atk);
     foe.block -= absorbed;
-    const dealt = atk - absorbed + pierce;
+    const dealt = atk - absorbed + pierce + (has('icicle') ? Math.floor((sums.chill || 0) / 2) : 0);
     foe.hp -= dealt;
     if (dealt > 0) {
       popups.push({ x: 720, y: 170, text: `-${dealt}`, t: 0, color: '#ff6b6b', big: true });
@@ -212,6 +260,10 @@
     if (sums.fire) {
       foe.burn += sums.fire;
       popups.push({ x: 760, y: 210, text: `Burn +${sums.fire}`, t: 0, color: '#ff9f43' });
+    }
+    if (sums.chill) {
+      foe.chill += sums.chill;
+      popups.push({ x: 700, y: 230, text: `Chill +${sums.chill}`, t: 0, color: '#7fe3ff' });
     }
     if (has('fang') && atk - absorbed > 0) heal(Math.floor((atk - absorbed) * 0.2));
     if (sums.def) {
@@ -234,13 +286,16 @@
     enemyTurn();
   }
 
-  const LABEL = { atk: 'Sword', def: 'Shield', heal: 'Heal', fire: 'Fire', pierce: 'Pierce', gold: 'Gold', wild: 'Wild', blank: 'Blank' };
+  const LABEL = { atk: 'Sword', def: 'Shield', heal: 'Heal', fire: 'Fire', pierce: 'Pierce', gold: 'Gold', chill: 'Chill', wild: 'Wild', blank: 'Blank' };
 
   function heal(n) {
     const before = run.hp;
     run.hp = Math.min(run.max, run.hp + n);
     if (run.hp > before) popups.push({ x: 220, y: 180, text: `+${run.hp - before}`, t: 0, color: '#7ed957' });
   }
+
+  // What an attack will do after power-ups and Chill.
+  const incoming = m => Math.max(0, (m.v + foe.str) * (m.n || 1) - foe.chill);
 
   function enemyTurn() {
     // Burn ticks first and ignores block.
@@ -253,8 +308,9 @@
     foe.block = 0;
     const m = intent();
     foe.mi++;
-    if (m.t === 'atk') {
-      const dmg = m.v + foe.str;
+    if (m.t === 'atk' || m.t === 'multi') {
+      const dmg = incoming(m);
+      foe.chill = 0;
       const blocked = Math.min(run.block, dmg);
       run.block -= blocked;
       run.hp -= dmg - blocked;
@@ -266,7 +322,7 @@
         popups.push({ x: 220, y: 150, text: `-${dmg - blocked}`, t: 0, color: '#ff6b6b', big: true });
         Arcade.tone({ freq: 120, to: 60, dur: 0.2, type: 'sawtooth', vol: 0.05 });
       }
-      log += ` ${foe.name} hits for ${dmg}${blocked ? ` (${blocked} blocked)` : ''}.`;
+      log += ` ${foe.name} hits for ${dmg}${m.n > 1 ? ` in ${m.n} hits` : ''}${blocked ? ` (${blocked} blocked)` : ''}.`;
     } else if (m.t === 'def') {
       foe.block += m.v;
       log += ` ${foe.name} raises ${m.v} block.`;
@@ -280,6 +336,15 @@
       run.locked = Math.floor(Math.random() * run.dice.length);
       log += ` ${foe.name} curses one of your dice!`;
     }
+    else if (m.t === 'frost') {
+      run.frozen = true;
+      log += ` ${foe.name} frosts your fingers: one fewer reroll.`;
+    } else if (m.t === 'steal') {
+      const g = Math.min(run.gold, m.v);
+      run.gold -= g;
+      foe.stolen = (foe.stolen || 0) + g;
+      log += g ? ` ${foe.name} steals ${g} gold! Win to get it back.` : ` ${foe.name} finds your pockets empty.`;
+    }
     if (run.hp <= 0 && has('wind') && !run.windUsed) {
       run.windUsed = true;
       run.hp = 1;
@@ -287,7 +352,7 @@
     }
     if (run.hp <= 0) return defeat();
     // Your block lasts until the enemy's next attack, then fades.
-    if (m.t === 'atk') run.block = 0;
+    if (m.t === 'atk' || m.t === 'multi') run.block = 0;
     startTurn();
     updateHud();
   }
@@ -298,11 +363,21 @@
     const reward = 8 + run.floor * 2 + (foe.boss ? 25 : 0);
     run.gold += reward;
     run.earned += reward;
+    if (foe.stolen) run.gold += foe.stolen;
+    if (has('broth')) heal(5);
     log = `${foe.name} is defeated! +${reward} gold.`;
     Arcade.tone({ freq: 523, to: 1046, dur: 0.3, type: 'triangle', vol: 0.06 });
     if (foe.boss) {
       Arcade.flag(run.floor >= 12 ? 'dice-delve-abyss' : 'dice-delve-boss');
-      if (run.floor === 12) Arcade.toast('The Abyss is conquered', 'Keep delving: it only gets harder.');
+      if (run.floor === 12) Arcade.toast('The Abyss is conquered', 'Two deeper acts lie below.');
+      if (run.floor >= DEPTH) Arcade.flag('dice-delve-heart');
+      if (run.floor === DEPTH) Arcade.toast('You reached the bottom', 'Endless Delve: from here it only gets harder.');
+      if (has('anvil')) {
+        const d = Arcade.pick(run.dice);
+        for (const f of d.faces) if (f.v) f.v++;
+        d.sharp++;
+        log += ` Your ${DICE[d.type].name} die is sharpened.`;
+      }
       heal(Math.floor(run.max * 0.3));
       offers = shuffle(Object.keys(CHARMS).filter(c => !has(c))).slice(0, 3).map(c => ({ kind: 'charm', id: c }));
     } else {
@@ -376,13 +451,13 @@
   function openShop() {
     state = 'shop';
     log = `Floor ${run.floor}: a wandering merchant. Spend your gold.`;
-    const lp = loop() + 1;
+    const lp = (loop() + 1) * (has('purse') ? 0.75 : 1), cost = n => Math.round(n * lp);
     offers = [
-      ...shuffle([...LOOT_DICE]).slice(0, 2).map(id => ({ kind: 'die', id, price: 45 * lp })),
-      ...shuffle(Object.keys(CHARMS).filter(c => !has(c))).slice(0, 2).map(id => ({ kind: 'charm', id, price: 110 * lp })),
-      { kind: 'rest', price: 30 * lp },
-      { kind: 'sharpen', price: 55 * lp, from: 'shop' },
-      { kind: 'trim', price: 40 * lp, from: 'shop' },
+      ...shuffle([...LOOT_DICE]).slice(0, 2).map(id => ({ kind: 'die', id, price: cost(45) })),
+      ...shuffle(Object.keys(CHARMS).filter(c => !has(c))).slice(0, 2).map(id => ({ kind: 'charm', id, price: cost(110) })),
+      { kind: 'rest', price: cost(30) },
+      { kind: 'sharpen', price: cost(55), from: 'shop' },
+      { kind: 'trim', price: cost(40), from: 'shop' },
     ];
     updateHud();
   }
@@ -513,7 +588,7 @@
     buttons.push({ x, y, w, h, enabled, onClick });
   }
 
-  const FACE_COLOR = { atk: '#ff6b6b', def: '#6fa8ff', heal: '#7ed957', fire: '#ff9f43', pierce: '#c39bff', gold: '#ffd23f', wild: '#ffffff', blank: '#3a3f4b' };
+  const FACE_COLOR = { atk: '#ff6b6b', def: '#6fa8ff', heal: '#7ed957', fire: '#ff9f43', pierce: '#c39bff', gold: '#ffd23f', wild: '#ffffff', blank: '#3a3f4b', chill: '#7fe3ff' };
 
   function faceIcon(f, x, y, s) {
     ctx.save();
@@ -539,6 +614,13 @@
       ctx.beginPath();
       ctx.moveTo(0, -s * 0.42); ctx.quadraticCurveTo(s * 0.4, 0, s * 0.2, s * 0.35); ctx.lineTo(-s * 0.2, s * 0.35); ctx.quadraticCurveTo(-s * 0.4, 0, 0, -s * 0.42);
       ctx.fill();
+    } else if (f.t === 'chill') {
+      ctx.beginPath();
+      for (let k = 0; k < 3; k++) {
+        const a = k * Math.PI / 3 + Math.PI / 6, c = Math.cos(a) * s * 0.4, d = Math.sin(a) * s * 0.4;
+        ctx.moveTo(-c, -d); ctx.lineTo(c, d);
+      }
+      ctx.stroke();
     } else if (f.t === 'pierce') {
       ctx.beginPath();
       ctx.moveTo(-s * 0.4, 0); ctx.lineTo(s * 0.3, 0);
@@ -613,8 +695,41 @@
     else if (foe.shape === 'ghost') { ctx.arc(0, -10, 38, Math.PI, 0); ctx.lineTo(38, 40); for (let k = 0; k < 4; k++) ctx.lineTo(38 - (k + 0.5) * 19, 30 + (k % 2) * 12); ctx.lineTo(-38, 40); }
     else if (foe.shape === 'brute') ctx.roundRect(-50, -50, 100, 90, 20);
     else if (foe.shape === 'wyrm') { ctx.ellipse(0, 0, 70, 40, 0, 0, Math.PI * 2); ctx.moveTo(50, -20); ctx.lineTo(90, -60); ctx.lineTo(70, -10); }
+    else if (foe.shape === 'crab') { ctx.ellipse(0, 12, 48, 30, 0, 0, Math.PI * 2); for (const k of [-1, 1]) { ctx.moveTo(k * 40, 0); ctx.ellipse(k * 62, -18 + Math.sin(time * 4 + k) * 4, 17, 13, k * 0.5, 0, Math.PI * 2); } }
+    else if (foe.shape === 'spider') {
+      ctx.ellipse(0, 10, 44, 34, 0, 0, Math.PI * 2);
+      ctx.save(); ctx.strokeStyle = foe.color; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.beginPath();
+      for (const k of [-1, 1]) for (let j = 0; j < 4; j++) { const y = -8 + j * 11, w = Math.sin(time * 5 + j * 1.7 + k) * 3; ctx.moveTo(k * 30, y); ctx.lineTo(k * 58, y - 24 + j * 6 + w); ctx.lineTo(k * 74, y + 10 + j * 5); }
+      ctx.stroke(); ctx.restore(); ctx.beginPath(); ctx.ellipse(0, 10, 44, 34, 0, 0, Math.PI * 2);
+    }
+    else if (foe.shape === 'wolf') { ctx.moveTo(-40, 34); ctx.lineTo(-44, -30); ctx.lineTo(-40, -58); ctx.lineTo(-18, -34); ctx.lineTo(18, -34); ctx.lineTo(40, -58); ctx.lineTo(44, -30); ctx.lineTo(40, 34); ctx.lineTo(0, 46); ctx.closePath(); }
+    else if (foe.shape === 'robot') { ctx.roundRect(-38, -38, 76, 56, 8); ctx.rect(-24, 18, 48, 24); ctx.rect(-58, -18, 16, 34); ctx.rect(42, -18, 16, 34); ctx.rect(-3, -56, 6, 18); ctx.moveTo(7, -58); ctx.arc(0, -58, 7, 0, Math.PI * 2); }
+    else if (foe.shape === 'mimic') ctx.roundRect(-46, -36, 92, 74, 12);
+    else if (foe.shape === 'die') ctx.roundRect(-48, -50, 96, 96, 18);
     else ctx.roundRect(-34, -40, 68, 76, 16);
     ctx.fill();
+    // Soft shading, so foes look rounded.
+    ctx.save();
+    ctx.clip();
+    const sh = ctx.createLinearGradient(0, -50, 0, 46);
+    sh.addColorStop(0, 'rgba(255,255,255,0.28)'); sh.addColorStop(0.45, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = sh;
+    ctx.fillRect(-100, -70, 200, 140);
+    ctx.restore();
+    if (foe.shape === 'mimic') {
+      ctx.fillStyle = '#3a1222'; ctx.fillRect(-46, 6, 92, 14);
+      ctx.fillStyle = '#fff';
+      for (let k = 0; k < 8; k++) { ctx.beginPath(); ctx.moveTo(-44 + k * 11, 6); ctx.lineTo(-38.5 + k * 11, 14); ctx.lineTo(-33 + k * 11, 6); ctx.fill(); }
+    }
+    if (foe.shape === 'die') {
+      ctx.fillStyle = 'rgba(40,24,0,0.75)';
+      for (const [px, py] of [[-32, -34], [32, -34], [-32, 30], [32, 30], [0, 22]]) { ctx.beginPath(); ctx.arc(px, py, 7, 0, Math.PI * 2); ctx.fill(); }
+    }
+    if (foe.shape === 'wolf') { ctx.fillStyle = '#0e1014'; ctx.beginPath(); ctx.ellipse(0, 18, 8, 6, 0, 0, Math.PI * 2); ctx.fill(); }
+    if (foe.crown) {
+      ctx.fillStyle = '#ffd23f';
+      ctx.beginPath(); ctx.moveTo(-26, -46); ctx.lineTo(-30, -72); ctx.lineTo(-13, -58); ctx.lineTo(0, -76); ctx.lineTo(13, -58); ctx.lineTo(30, -72); ctx.lineTo(26, -46); ctx.closePath(); ctx.fill();
+    }
     ctx.fillStyle = '#0e1014';
     ctx.beginPath();
     ctx.arc(-14, -6, 6, 0, Math.PI * 2);
@@ -629,7 +744,10 @@
   }
 
   function intentText(m) {
-    if (m.t === 'atk') return { text: `Attack ${m.v + foe.str}`, color: '#ff6b6b' };
+    if (m.t === 'atk') return { text: `Attack ${incoming(m)}`, color: '#ff6b6b' };
+    if (m.t === 'multi') return { text: foe.chill ? `Attack ${incoming(m)}` : `Attack ${m.v + foe.str} ×${m.n}`, color: '#ff6b6b' };
+    if (m.t === 'frost') return { text: 'Frost: −1 reroll', color: '#7fe3ff' };
+    if (m.t === 'steal') return { text: `Steal ${m.v} gold`, color: '#ffd23f' };
     if (m.t === 'def') return { text: `Block ${m.v}`, color: '#6fa8ff' };
     if (m.t === 'buff') return { text: `Power up +${m.v}`, color: '#ffb36b' };
     if (m.t === 'heal') return { text: `Heal ${m.v}`, color: '#7ed957' };
@@ -638,7 +756,7 @@
 
   function draw() {
     buttons = [];
-    const A = run ? ACTS[Math.floor(((run.floor - 1) % 12) / 4)] || ACTS[0] : ACTS[0];
+    const A = run && run.floor ? act() : ACTS[0];
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, A.bg[0]);
     g.addColorStop(1, A.bg[1]);
@@ -692,6 +810,7 @@
     if (run.block) {
       ctx.fillStyle = '#6fa8ff';
       ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textAlign = 'left';
       ctx.fillText(`🛡 ${run.block} block`, 80, 142);
     }
     // A little adventurer.
@@ -717,9 +836,10 @@
     ctx.font = '700 15px system-ui, sans-serif';
     ctx.fillText(`${foe.boss ? 'BOSS · ' : ''}${foe.name}`, 600, 96);
     bar(600, 104, 260, 18, Math.max(0, foe.hp), foe.max, '#ff6b6b');
-    const tags = [foe.block && `🛡 ${foe.block}`, foe.str && `Power +${foe.str}`, foe.burn && `Burn ${foe.burn}`].filter(Boolean).join('   ');
+    const tags = [foe.block && `🛡 ${foe.block}`, foe.str && `Power +${foe.str}`, foe.burn && `Burn ${foe.burn}`, foe.chill && `❄ Chill ${foe.chill}`].filter(Boolean).join('   ');
     ctx.font = '600 12px system-ui, sans-serif';
     ctx.fillStyle = '#c0c5cf';
+    ctx.textAlign = 'left';
     ctx.fillText(tags, 600, 142);
     drawFoe(730, 235);
     const it = intentText(intent());
@@ -900,9 +1020,9 @@
       title: 'Dice Delve',
       html: `<ul>
         <li>Each turn your dice roll. <b>Tap dice</b> (or press their number) and <b>reroll</b> up to twice, then press <b>Go</b>.</li>
-        <li><b style="color:#ff6b6b">Swords</b> hit, <b style="color:#6fa8ff">shields</b> block, <b style="color:#ff9f43">fire</b> burns, <b style="color:#c39bff">pierce</b> ignores block. Three of a kind is ×1.5, four or more ×2.</li>
+        <li><b style="color:#ff6b6b">Swords</b> hit, <b style="color:#6fa8ff">shields</b> block, <b style="color:#ff9f43">fire</b> burns, <b style="color:#c39bff">pierce</b> ignores block, <b style="color:#7fe3ff">chill</b> weakens the next attack. Three of a kind is ×1.5, four or more ×2.</li>
         <li>Enemies show their next move. Win fights to add dice, sharpen them and find charms. Spend gold at the merchant.</li>
-        <li>Bosses wait on floors 4, 8 and 12, and beyond that it only gets deeper.</li>
+        <li>Five acts, with a boss every fourth floor. Past floor 20 the delve is endless and only gets harder.</li>
       </ul>
       <div class="menu" style="margin-bottom:8px"><button class="btn secondary" type="button" data-daily>Daily Delve (same run for everyone today)</button></div>`,
       button: 'Delve',
