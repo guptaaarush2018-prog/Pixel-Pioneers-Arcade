@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <title>Apex GP · Pixel Pioneers Arcade</title>
   <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
   <link rel="stylesheet" href="../../assets/css/arcade.css">
+  <link rel="stylesheet" href="apex.css">
 </head>
 <body class="game" data-game="apex-gp">
   <header class="topbar">
@@ -24,16 +28,20 @@
     <div class="overlay" id="overlay" hidden></div>
   </main>
 
-  <p class="help"><kbd>↑</kbd> throttle · <kbd>↓</kbd> brake · <kbd>←</kbd><kbd>→</kbd> steer · <kbd>Shift</kbd> boost · pit: keep right and slow down before the line · <kbd>P</kbd> pause</p>
+  <p class="help"><kbd>↑</kbd> gas · <kbd>↓</kbd> brake · <kbd>←</kbd><kbd>→</kbd> steer · <kbd>C</kbd> camera · <kbd>Q</kbd> look back · <kbd>R</kbd> reset lap (practice, qualifying, time trial) · <kbd>P</kbd> pause · <kbd>F</kbd> full screen</p>
   <div class="touchpad">
-    <button id="t-left" type="button">◀</button>
-    <button id="t-brake" type="button">Brake</button>
-    <button id="t-boost" type="button">Boost</button>
-    <button id="t-right" type="button">▶</button>
+    <button id="t-left" type="button" aria-label="Steer left">◀</button>
+    <button id="t-right" type="button" aria-label="Steer right">▶</button>
+    <button id="t-look" type="button">REAR</button>
+    <button id="t-skip" type="button">SKIP</button>
+    <button id="t-cam" type="button">CAM</button>
+    <button id="t-pause" type="button" aria-label="Pause">II</button>
+    <button id="t-brake" type="button">BRAKE</button>
+    <button id="t-gas" type="button">GAS</button>
   </div>
 
   <script src="../../assets/js/config.js"></script>
-  <script src="../../assets/js/catalog.js?v=20261214"></script>
+  <script src="../../assets/js/catalog.js?v=20261215"></script>
   <script src="../../assets/js/arcade.js"></script>
   <script src="../../assets/js/filter.js"></script>
   <script src="../../assets/js/friends.js"></script>
@@ -44,8 +52,14 @@
   <script src="../../assets/js/public-lobby.js"></script>
   <script src="../../assets/js/party.js"></script>
   <script src="../../assets/js/sports.js"></script>
+  <script src="../../assets/js/gl3d.js"></script>
   <script src="data.js"></script>
+  <script src="track.js"></script>
   <script src="art.js"></script>
+  <script src="save.js"></script>
+  <script src="career.js"></script>
+  <script src="gl.js"></script>
   <script src="game.js"></script>
+  <script src="ui.js"></script>
 </body>
 </html>
