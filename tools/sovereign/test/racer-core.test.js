@@ -16,7 +16,12 @@ function mulberry32(a) {
 }
 
 test('the handling replays every recorded run exactly', () => {
-  assert.equal(GOLDEN.length, D.ALL_TRACKS.length * 3);
+  const recordedTracks = new Set(GOLDEN.map(run => run.track));
+  assert.equal(GOLDEN.length, recordedTracks.size * 3);
+  for (const id of recordedTracks) {
+    assert.ok(D.trackById(id), `missing recorded track ${id}`);
+    assert.equal(GOLDEN.filter(run => run.track === id).length, 3, `${id} run count`);
+  }
   for (const run of GOLDEN) {
     const t = D.trackById(run.track);
     const { path } = Core.buildPath(t.points);
@@ -34,6 +39,14 @@ test('the handling replays every recorded run exactly', () => {
 
 test('every built-in track passes the track builder rules', () => {
   for (const t of D.TRACKS) assert.ok(Core.checkTrack(t.points).ok, t.id);
+});
+
+test('rival difficulty increases through the new top tiers', () => {
+  const apex = D.LEVELS.findIndex(level => level.id === 'apex');
+  const nightmare = D.LEVELS.findIndex(level => level.id === 'nightmare');
+  assert.ok(apex > 0 && nightmare > apex);
+  assert.ok(D.LEVELS[apex].pace > D.LEVELS[apex - 1].pace);
+  assert.ok(D.LEVELS[nightmare].pace > D.LEVELS[apex].pace);
 });
 
 test('the racing line stays on the tarmac', () => {

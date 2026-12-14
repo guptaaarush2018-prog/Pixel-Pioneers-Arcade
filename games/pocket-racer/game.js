@@ -1038,9 +1038,9 @@
     const others = cars.filter(c => c !== player || mode === 'demo');
     for (const car of others) {
       const over = mode !== 'demo' && Math.hypot(car.x - player.x, car.y - player.y) < CAR_R * 2.5;
-      drawRacer(car, { steer: car.steer, brake: car.braking, alpha: car.eliminated ? 0.2 : over ? 0.5 : 1 });
+      drawRacer(car, { steer: car.steer, brake: car.braking, boost: car.aiBoost || car.padT > 0, alpha: car.eliminated ? 0.2 : over ? 0.5 : 1 });
     }
-    if (mode !== 'demo') drawRacer(player, { steer: player.steer, brake: player.braking });
+    if (mode !== 'demo') drawRacer(player, { steer: player.steer, brake: player.braking, boost: boosting || player.padT > 0 });
 
     // Labels: ghost, the online opponent, and an arrow over you on the grid.
     ctx.textAlign = 'center';
@@ -2326,7 +2326,7 @@
     const all = [...D.ALL_TRACKS, ...customTracks()];
     if (!all.some(t => t.id === quickPick.trackId)) quickPick.trackId = 'harbor';
     const best = m.best();
-    const levels = D.LEVELS.map(l => `<button class="chip" type="button" data-level="${l.id}" aria-pressed="${l === menuLevel}">${l.name}</button>`).join('');
+    const levels = D.LEVELS.map(l => `<button class="chip" type="button" data-level="${l.id}" title="${esc(l.hint || '')}" aria-pressed="${l === menuLevel}">${l.name}</button>`).join('');
     const races = id === 'tourney' ? `<label>Races</label><div class="filters">${[3, 5].map(n => `<button class="chip" type="button" data-races="${n}" aria-pressed="${n === 3}">${n} races</button>`).join('')}</div>` : '';
     const setup = (m.level ? `<label>Rivals</label><div class="filters">${levels}</div>` : '') + races;
     return {
@@ -2370,7 +2370,7 @@
     const all = [...D.ALL_TRACKS, ...customTracks()];
     if (!all.some(t => t.id === quickPick.trackId)) quickPick.trackId = 'harbor';
     const trial = kind === 'trial';
-    const levels = D.LEVELS.map(l => `<button class="chip" type="button" data-level="${l.id}" aria-pressed="${l === menuLevel}">${l.name}</button>`).join('');
+    const levels = D.LEVELS.map(l => `<button class="chip" type="button" data-level="${l.id}" title="${esc(l.hint || '')}" aria-pressed="${l === menuLevel}">${l.name}</button>`).join('');
     const lapsChips = [1, 2, 3, 5].map(n => `<button class="chip" type="button" data-laps="${n}" aria-pressed="${n === quickPick.laps}">${n} lap${n > 1 ? 's' : ''}</button>`).join('');
     return {
       html: `${head(trial ? 'Time trial' : 'Quick race', trial ? 'Three laps against a ghost: the world #1, your own best lap or race, or a friend\'s. The live gap shows if you\'re up or down. Your best lap goes on the track\'s leaderboard; boost is off in time trials.' : 'Pick a track and race three rivals.')}

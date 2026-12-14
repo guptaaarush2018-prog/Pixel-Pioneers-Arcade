@@ -291,11 +291,36 @@ const RacerArt = (() => {
     c.globalAlpha = opts.alpha ?? 1;
     c.translate(x, y);
     c.rotate(a);
+    const L = m.len / 2, Wd = m.wid / 2;
     // Soft shadow.
     c.fillStyle = 'rgba(0,0,0,0.28)';
     c.beginPath();
     c.ellipse(1.5, 2.5, m.len / 2 + 1, m.wid / 2 + 1, 0, 0, TAU);
     c.fill();
+    if (opts.boost) {
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      const glow = c.createRadialGradient(-L - 4, 0, 1, -L - 4, 0, 15);
+      glow.addColorStop(0, 'rgba(255,235,150,0.8)');
+      glow.addColorStop(0.45, 'rgba(255,112,32,0.4)');
+      glow.addColorStop(1, 'rgba(255,70,20,0)');
+      c.fillStyle = glow;
+      c.beginPath();
+      c.ellipse(-L - 4, 0, 15, 7, 0, 0, TAU);
+      c.fill();
+      const flame = c.createLinearGradient(-L, 0, -L - 20, 0);
+      flame.addColorStop(0, '#fff3a6');
+      flame.addColorStop(0.35, '#ff9b32');
+      flame.addColorStop(1, 'rgba(255,65,20,0)');
+      c.fillStyle = flame;
+      c.beginPath();
+      c.moveTo(-L, -2.5);
+      c.quadraticCurveTo(-L - 7, -1.5, -L - 20, 0);
+      c.quadraticCurveTo(-L - 7, 1.5, -L, 2.5);
+      c.closePath();
+      c.fill();
+      c.restore();
+    }
     const steerA = (opts.steer || 0) * 0.45;
     for (const [wx, wy] of m.wheels) {
       wheel(c, wx, -wy, wx > 0 ? steerA : 0, m.exposed);
@@ -303,7 +328,6 @@ const RacerArt = (() => {
     }
     c.drawImage(sprite.canvas, -sprite.w / 2, -sprite.h / 2, sprite.w, sprite.h);
     // Brake lights glow when braking.
-    const L = m.len / 2, Wd = m.wid / 2;
     c.fillStyle = opts.brake ? '#ff3b3b' : '#7a1717';
     c.fillRect(-L, -Wd + 1.4, 1.2, 2.2);
     c.fillRect(-L, Wd - 3.6, 1.2, 2.2);
@@ -558,6 +582,19 @@ const RacerArt = (() => {
         c.fillStyle = '#356f3a';
         for (const [x, y] of [[-3, 0], [3, 1], [0, -3]]) { c.beginPath(); c.arc(x, y, 4.5, 0, TAU); c.fill(); }
         break;
+      case 'palm':
+        shadow(8, 6);
+        c.strokeStyle = '#76543a';
+        c.lineWidth = 2.4;
+        c.beginPath(); c.moveTo(1, 7); c.quadraticCurveTo(-2, 0, 1, -7); c.stroke();
+        c.fillStyle = '#48a66a';
+        for (let i = 0; i < 6; i++) {
+          const a = i * TAU / 6;
+          c.beginPath();
+          c.ellipse(1 + Math.cos(a) * 5, -7 + Math.sin(a) * 4, 5.5, 1.8, a, 0, TAU);
+          c.fill();
+        }
+        break;
       case 'flowers':
         for (let i = 0; i < 6; i++) {
           c.fillStyle = ['#ffd23f', '#ff7ab6', '#ffffff'][(i + Math.floor(p.hue * 3)) % 3];
@@ -585,16 +622,25 @@ const RacerArt = (() => {
       case 'rock':
         shadow(7, 5, 2, 3);
         c.rotate(p.r);
-        c.fillStyle = theme.id === 'snow' ? '#9aa6b2' : '#8a7c6c';
+        c.fillStyle = theme.id === 'snow' ? '#9aa6b2' : theme.id === 'volcano' ? '#62545a' : '#8a7c6c';
         c.beginPath(); c.moveTo(-7, 2); c.lineTo(-4, -5); c.lineTo(4, -6); c.lineTo(7, 1); c.lineTo(2, 6); c.closePath(); c.fill();
         c.fillStyle = 'rgba(255,255,255,0.2)';
         c.beginPath(); c.moveTo(-4, -5); c.lineTo(4, -6); c.lineTo(1, -1); c.closePath(); c.fill();
         break;
+      case 'emberrock':
+        shadow(9, 6, 3, 4);
+        c.rotate(p.r);
+        c.fillStyle = '#302b32';
+        c.beginPath(); c.moveTo(-9, 3); c.lineTo(-6, -5); c.lineTo(0, -8); c.lineTo(8, -3); c.lineTo(7, 4); c.lineTo(1, 7); c.closePath(); c.fill();
+        c.strokeStyle = '#ff7845';
+        c.lineWidth = 1.3;
+        c.beginPath(); c.moveTo(-4, -4); c.lineTo(-1, 0); c.lineTo(-3, 4); c.moveTo(3, -4); c.lineTo(2, -1); c.lineTo(5, 2); c.stroke();
+        break;
       case 'mesa':
         shadow(14, 10, 5, 6);
-        c.fillStyle = '#9c5f35';
+        c.fillStyle = theme.id === 'volcano' ? '#743f3d' : '#9c5f35';
         c.beginPath(); c.roundRect(-13, -9, 26, 18, 6); c.fill();
-        c.fillStyle = '#b8743f';
+        c.fillStyle = theme.id === 'volcano' ? '#a84e3b' : '#b8743f';
         c.beginPath(); c.roundRect(-10, -7, 18, 12, 5); c.fill();
         c.strokeStyle = 'rgba(0,0,0,0.15)';
         c.lineWidth = 1;
@@ -684,7 +730,7 @@ const RacerArt = (() => {
     c.lineCap = 'round';
     // Gravel traps on the outside of corners.
     if (!theme.night && theme.id !== 'snow') {
-      c.strokeStyle = theme.id === 'desert' || theme.id === 'canyon' ? 'rgba(240,215,160,0.55)' : '#cdb98a';
+      c.strokeStyle = theme.id === 'volcano' ? 'rgba(255,112,58,0.5)' : theme.id === 'desert' || theme.id === 'canyon' ? 'rgba(240,215,160,0.55)' : '#cdb98a';
       c.lineWidth = 26;
       for (const k of sc.kerbs) c.stroke(k.trap);
     }

@@ -8,6 +8,8 @@ const RacerData = (() => {
     { id: 'desert', name: 'Desert', grass: '#d6b06a', grass2: '#cba460', dust: '#e3c27f', scenery: ['cactus', 'cactus', 'rock', 'shrub'] },
     { id: 'snow', name: 'Snow', grass: '#dfe9f0', grass2: '#d3dfe8', dust: '#ffffff', scenery: ['snowpine', 'snowpine', 'snowman', 'rock'] },
     { id: 'night', name: 'Night', grass: '#22305a', grass2: '#1e2b52', dust: '#3a4a7a', scenery: ['building', 'lamp', 'building', 'lamp'], night: true },
+    { id: 'coast', name: 'Coast', grass: '#3eaaa0', grass2: '#37968f', dust: '#d8b27d', scenery: ['palm', 'rock', 'flowers', 'bush'] },
+    { id: 'volcano', name: 'Volcanic', grass: '#4e4c54', grass2: '#3e3b43', dust: '#c85b36', scenery: ['emberrock', 'rock', 'mesa', 'shrub'] },
   ];
   const themeOf = t => THEMES.find(th => th.id === t.theme) || THEMES.find(th => th.grass === t.grass) || THEMES[0];
 
@@ -47,7 +49,7 @@ const RacerData = (() => {
     { id: 'tunnel', name: 'Tunnel Vision', theme: 'night', points: [[551, 489], [687, 471], [700, 355], [515, 356], [518, 93], [121, 101], [118, 469]] },
     { id: 'skyline', name: 'Skyline Spiral', theme: 'night', points: [[405, 502], [110, 458], [121, 95], [411, 98], [417, 339], [542, 334], [548, 104], [689, 102], [695, 456]] },
   ];
-  // Ten more layouts, made by mirroring or turning already-validated tracks. Reflection keeps
+  // Extra layouts, made by mirroring or turning already-validated tracks. Reflection keeps
   // every corner radius and gap exactly the same, so these pass the builder's checks too.
   const mirrored = id => TRACKS.find(t => t.id === id).points.map(([x, y]) => [800 - x, y]);
   const turned = id => TRACKS.find(t => t.id === id).points.map(([x, y]) => [800 - x, 560 - y]);
@@ -62,6 +64,9 @@ const RacerData = (() => {
     { id: 'birchwood', name: 'Birchwood', theme: 'pines', points: turned('fern') },
     { id: 'glaciergate', name: 'Glacier Gate', theme: 'snow', points: mirrored('blizzard') },
     { id: 'afterglow', name: 'Afterglow', theme: 'night', points: turned('neon') },
+    { id: 'coralcoast', name: 'Coral Coast', theme: 'coast', points: [[400, 90], [660, 90], [720, 170], [700, 360], [610, 460], [470, 470], [400, 390], [320, 460], [150, 460], [80, 360], [80, 190], [150, 90]] },
+    { id: 'magma', name: 'Magma Run', theme: 'volcano', points: [[400, 85], [590, 95], [720, 180], [690, 300], [730, 430], [590, 470], [480, 400], [400, 470], [250, 470], [100, 400], [80, 250], [180, 100]] },
+    { id: 'voltage', name: 'Voltage Sprint', theme: 'night', points: [[400, 70], [670, 85], [730, 230], [680, 460], [500, 480], [400, 390], [300, 480], [120, 450], [70, 250], [180, 85]] },
   );
   // The six original tracks can also be driven the other way round (same start line).
   const reversed = t => ({ ...t, id: t.id + '-r', name: t.name + ' Reverse', points: [t.points[0], ...t.points.slice(1).reverse()], reverse: true });
@@ -80,7 +85,9 @@ const RacerData = (() => {
     { id: 'expert', name: 'Expert', pace: 0.95, parPace: 0.88, wander: 3, points: 1.25, career: true, rubber: 0.09, boost: 0.85, block: true },
     { id: 'ace', name: 'Ace', pace: 1.02, parPace: 0.97, wander: 1, points: 1.5, rubber: 0.11, boost: 1, block: true },
     { id: 'legend', name: 'Legend', pace: 1.06, parPace: 1.01, wander: 0, points: 1.8, career: true, rubber: 0.13, boost: 1.2, block: true },
-    { id: 'master', name: 'Master', pace: 1.1, parPace: 1.01, wander: 0, points: 2.2, rubber: 0.16, boost: 1.4, block: true },
+    { id: 'master', name: 'Master', pace: 1.1, parPace: 1.01, wander: 0, points: 2.2, rubber: 0.16, boost: 1.4, block: true, hint: 'Fast rivals with perfect lines' },
+    { id: 'apex', name: 'Apex', pace: 1.15, parPace: 1.01, wander: 0, points: 2.5, rubber: 0.18, boost: 1.6, block: true, hint: 'Relentless pace and catch-up' },
+    { id: 'nightmare', name: 'Nightmare', pace: 1.2, parPace: 1.01, wander: 0, points: 3, rubber: 0.2, boost: 1.8, block: true, hint: 'The ultimate rival challenge' },
   ];
 
   // Career: six cups of six events. A podium unlocks the next event; finishing a cup opens the
