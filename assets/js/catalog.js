@@ -41,6 +41,15 @@ window.CATALOG = [
     by: 'LibreCorsa port ↗',
   },
   {
+    id: 'tidecrown',
+    title: 'Tidecrown',
+    genre: 'Strategy',
+    desc: 'Isometric turn-based strategy: grow a tribe from one village into an empire. Twenty tribes, 58 techs across five branches and five ages, nine kinds of terrain in five climates, maps up to 30×30, land and sea units, monuments and diplomacy. Play pass-and-play with up to six people and bots on one device, or host an online room and fill the empty seats with bots.',
+    url: 'https://plzgimmeaname.github.io/tidecrown/',
+    thumb: 'assets/thumbs/tidecrown.svg',
+    by: 'plzgimmeaname ↗',
+  },
+  {
     id: 'getaway-city',
     title: 'Getaway City',
     genre: 'Open World',
