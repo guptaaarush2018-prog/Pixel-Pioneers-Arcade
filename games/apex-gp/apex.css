@@ -1,7 +1,7 @@
 /* Apex GP: wider panels for the career hub and garage, pixel headings, and the menu widgets. */
 body[data-game="apex-gp"] .overlay > .panel.ax-panel { max-width: min(760px, 100%); width: 100%; text-align: left; }
 body[data-game="apex-gp"] .panel h2 { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 16px; line-height: 1.5; letter-spacing: 0; }
-body[data-game="apex-gp"] .stage canvas { image-rendering: pixelated; }
+body[data-game="apex-gp"] .stage canvas { image-rendering: auto; }
 .ax { display: grid; gap: 10px; }
 .ax p { margin: 0; }
 .ax .muted, .ax small { color: var(--muted); font-size: 12px; }
@@ -13,7 +13,8 @@ body[data-game="apex-gp"] .stage canvas { image-rendering: pixelated; }
 .ax-back { flex: 0 0 auto !important; }
 .ax-small { padding: 4px 10px !important; font-size: 12px !important; min-height: 0 !important; }
 .ax-cr { font-family: "Press Start 2P", ui-monospace, monospace; font-size: 11px; color: #ffc53d; }
-.ax-preview, .ax-map, .ax-liv canvas { image-rendering: pixelated; display: block; }
+.ax-preview, .ax-liv canvas { display: block; }
+.ax-map { image-rendering: pixelated; display: block; }
 .ax-preview { width: 100%; max-width: 340px; height: auto; margin: 0 auto; background: linear-gradient(#20242e, #2c313c); border-radius: 8px; }
 .ax-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .ax-mode { display: grid !important; gap: 4px; text-align: left; justify-items: start; padding: 12px 14px !important; min-height: 74px; }
@@ -63,7 +64,7 @@ body[data-game="apex-gp"] .stage canvas { image-rendering: pixelated; }
 .ax-livs { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
 .ax-liv { display: grid; justify-items: center; gap: 2px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
 .ax-liv:disabled { opacity: .5; cursor: not-allowed; }
-.ax-liv canvas { width: 96px; height: 52px; }
+.ax-liv canvas { width: 104px; height: 48px; }
 .ax-num { font-family: "Press Start 2P", ui-monospace, monospace; }
 .ax-troph { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
 .ax-t { display: grid; gap: 2px; padding: 8px; border-radius: 8px; background: var(--surface-2); opacity: .55; font-size: 12px; }
@@ -74,5 +75,24 @@ body[data-game="apex-gp"] .stage canvas { image-rendering: pixelated; }
 .ax-keys { display: grid; gap: 4px; }
 .ax-keys > div { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; font-size: 13px; }
 .ax-keys b { font-family: ui-monospace, monospace; }
+/* Race-weekend dressing: a kerb stripe over every panel, and cards that answer the pointer. */
+body[data-game="apex-gp"] .overlay > .panel { position: relative; border: 2px solid #343a52; border-radius: 14px; background: linear-gradient(180deg, #1c2033, #12141f); color: #f4f4f4; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+body[data-game="apex-gp"] .overlay > .panel::before { content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 6px; background: repeating-linear-gradient(90deg, #e03a3a 0 18px, #f4f4f4 18px 36px); }
+body[data-game="apex-gp"] .panel h2 { text-transform: uppercase; text-shadow: 3px 3px 0 #000; }
+.ax-label { display: flex; align-items: center; gap: 8px; }
+.ax-label::after { content: ""; flex: 1; height: 2px; background: #2c3148; }
+.ax-modes { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+@media (max-width: 480px) { .ax-modes { grid-template-columns: 1fr; } }
+.ax-mode { position: relative; overflow: hidden; border: 2px solid #343a52 !important; border-left: 6px solid #ffc53d !important; border-radius: 10px !important; background: linear-gradient(110deg, #262b42, #1a1d2c) !important; color: #f4f4f4 !important; box-shadow: none !important; }
+.ax-mode b { color: #ffc53d; }
+.ax-mode small { color: #b8c0d8; font-weight: 500; }
+.ax-mode::after { content: ""; position: absolute; right: -14px; top: 0; bottom: 0; width: 46px; opacity: .08; background: repeating-conic-gradient(#fff 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.ax-mode:hover, .ax-mode:focus-visible { border-color: #ffc53d !important; transform: translateY(-2px); }
+.ax-mode:hover::after { opacity: .2; }
+.ax-mode, .ax-pick, .ax-liv { transition: transform .12s ease, border-color .12s ease; }
+.ax-pick:hover:not(:disabled), .ax-liv:hover:not(:disabled) { transform: translateY(-2px); border-color: #ffc53d; }
+.ax-circuit, .ax-part, .ax-t, .ax-calrow { border: 1px solid #2c3148; }
+.ax-preview { border: 2px solid #343a52; background: radial-gradient(ellipse at 50% 100%, #3a4160, #161926 70%); }
+@media (prefers-reduced-motion: reduce) { .ax-mode, .ax-pick, .ax-liv { transition: none; } }
 /* While driving on a phone, the help line gets out of the way. */
 body.apex-driving .help { visibility: hidden; }

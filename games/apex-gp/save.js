@@ -13,7 +13,7 @@ const ApexSave = (() => {
     credits: 300,
     owned: { patterns: D.PATTERNS.filter(p => !p.cost).map(p => p.id), helmets: D.HELMETS.filter(p => !p.cost).map(p => p.id), stripes: D.STRIPES.filter(p => !p.cost).map(p => p.id), liveries: D.LIVERIES.filter(p => !p.cost).map(p => p.id) },
     livery: { pattern: 'stripe', c: ['#f4f4f4', '#2f6fd6', '#1b1d22'], num: 20 + Math.floor(Math.random() * 70), helmet: { d: 'visor', c: ['#f4f4f4', '#2f6fd6'] }, stripe: null },
-    settings: { cam: 'chase', brakeHelp: true, steerHelp: false, line: true, level: 1, touch: 'buttons', keys: DEFAULT_KEYS, careerLivery: true, sound: true },
+    settings: { cam: 'chase', brakeHelp: false, line: true, level: 1, touch: 'buttons', keys: DEFAULT_KEYS, careerLivery: true, sound: true },
     stats: {},
     trophies: {},
     lines: {},
@@ -29,6 +29,17 @@ const ApexSave = (() => {
   for (const k of Object.keys(f)) if (data[k] === undefined) data[k] = f[k];
   for (const k of Object.keys(f.settings)) if (data.settings[k] === undefined) data.settings[k] = f.settings[k];
   for (const k of Object.keys(DEFAULT_KEYS)) if (!Array.isArray(data.settings.keys[k])) data.settings.keys[k] = DEFAULT_KEYS[k];
+
+  // Steering help is gone and braking help goes off once. Records set aside by a short-lived
+  // handling change come back.
+  if (data.physics !== 3) {
+    data.settings.brakeHelp = false;
+    delete data.settings.steerHelp;
+    for (const [k, t] of Object.entries(data.oldRecords || {})) data.records[k] = Math.min(t, data.records[k] ?? t);
+    delete data.oldRecords;
+    data.physics = 3;
+    Arcade.save(KEY, data);
+  }
 
   const commit = () => Arcade.save(KEY, data);
 

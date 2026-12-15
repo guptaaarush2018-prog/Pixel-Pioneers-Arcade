@@ -214,7 +214,7 @@ window.CATALOG = [
     id: 'apex-gp',
     title: 'Apex GP',
     genre: 'Racing',
-    desc: 'Pixel-art Grand Prix racing on 38 circuits by day, at night and in the rain. A career where you start in the slowest of six teams, develop seven car parts, sign sponsors and earn offers from faster teams. Plus an equal-car Championship, Quick race and Time trial against your ghost. Chase, cockpit and top-down cameras, five red lights, DRS and slipstream, racing lines, liveries, helmets and 65 trophies. Or race up to 7 others online in a party room.',
+    desc: 'Pixel-art Grand Prix racing on 56 circuits by day, at night and in the rain. A career where you start in the slowest of six teams, develop seven car parts, sign sponsors and earn offers from faster teams. Plus an equal-car Championship, Quick race and Time trial against your ghost. Chase, cockpit and top-down cameras, five red lights, DRS and slipstream, racing lines, liveries, helmets and 65 trophies. Or race up to 7 others online in a party room.',
     goals: [900, 1600, 2400],
     online: 'party',
     relay: 'apex',

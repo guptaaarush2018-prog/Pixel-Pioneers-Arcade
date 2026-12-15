@@ -6,18 +6,24 @@
    Menus live in ui.js; this file only runs a session and reports what happened. */
 const ApexRace = (() => {
   const W = 960, H = 540;
-  const LW = 960, LH = 540;          // chase and cockpit resolution (full size)
-  const TW = 480, TH = 270;          // top-down resolution (x2)
+  const LW = 1920, LH = 1080;        // chase and cockpit resolution
+  const TW = 960, TH = 540;          // top-down resolution (x2 on screen)
+  const RES = LW / 960;              // how much finer than the HUD's grid the view is drawn
   const SEG = 200, ROAD = 2000, RUMBLE = 3, DRAW = 190;
   const FOV = 100, DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
   const STEP = 1 / 60;
   const MAX = SEG / STEP;            // one segment per step at top speed
-  const ACCEL = MAX / 4.6, DECEL = -MAX / 5, BRAKE = MAX * 0.95;
-  const C = 0.3;                     // how hard a bend pushes you wide
+  const ACCEL = MAX / 4.6, DECEL = -MAX / 5, BRAKE = MAX * 0.62;
+  // The corner speeds bots, the line colours and the corner cue work to, matched to what the
+  // handling can hold: grip in segments per second squared, tyres alone plus downforce.
+  const GRIP = 48, AERO = 35;
+  const YAW = 2.3;                   // most the car can turn, radians per second
+  const RW = 5.4;                    // road half-width in segments, as the 3D view draws it
+  const K = 100;                     // segment curve units per radian
   const CAR_W = 560;                 // a car's width in road units: the road is about seven cars wide
   const KMH = 330 / MAX;
   const HW = 6;                    // road half-width in top-down units
-  const TOPZ = 3.6;                  // top-down pixels per unit
+  const TOPZ = 7.2;                  // top-down pixels per unit
   const AUTOPILOT = location.hash === '#autopilot';
 
   const D = ApexData, A = ApexArt, S = ApexSave;
@@ -34,7 +40,7 @@ const ApexRace = (() => {
 
   let cfg = null, state = 'idle';   // idle | lights | racing | finished | paused
   let spec, theme, shape, segments = [], N = 0, trackLen = 0, bgDay = null, bgNight = null, mapPts = [];
-  let line = null, topPaths = null, tex = null;
+  let line = null, race = null, corners = [], topPaths = null, tex = null;
   let cars = [], player = null, ghost = null;
   let laps = 3, raceT = 0, lightsT = 0, goDelay = 0, finishT = 0, done = false;
   let wet = 0, wetTarget = 0, dark = 0, profWet = -1;
@@ -102,17 +108,18 @@ const ApexRace = (() => {
       if (lit && !s.tunnel && i % 12 === 0) for (const side of [-1, 1]) s.sprites.push({ kind: 'lamp', offset: side * 1.32 });
     }
 
-    // Racing line: inside at the apex, wide on the way in and out.
-    const g = (sig) => {
-      const out = new Float32Array(N), R = Math.ceil(sig * 2.5);
-      const w = []; let ws = 0;
-      for (let k = -R; k <= R; k++) { const v = Math.exp(-(k * k) / (2 * sig * sig)); w.push(v); ws += v; }
-      for (let i = 0; i < N; i++) { let s = 0; for (let k = -R; k <= R; k++) s += shape.curve[(i + k + N) % N] * w[k + R]; out[i] = s / ws; }
-      return out;
-    };
-    const near = g(10), wide = g(32);
-    line = new Float32Array(N);
-    for (let i = 0; i < N; i++) line[i] = clamp((near[i] * 2.2 - wide[i] * 1.5) / 3.2, -0.72, 0.72);
+    race = ApexTrack.racingLine(shape, RW);
+    line = race.off;
+    // Corners for the HUD: runs where the road bends, as [first, last, side].
+    corners = [];
+    for (let i = 0, from = -1; i <= N; i++) {
+      const cv = i < N ? shape.curve[i] : 0;
+      if (from >= 0 && (Math.abs(cv) < 1.1 || Math.sign(cv) !== Math.sign(shape.curve[from]))) {
+        if (i - from > 6) corners.push([from, i - 1, Math.sign(shape.curve[from])]);
+        from = -1;
+      }
+      if (from < 0 && Math.abs(cv) >= 1.1) from = i;
+    }
 
     // Minimap and top-down paths.
     const xs = shape.pts.map(p => p[0]), ys = shape.pts.map(p => p[1]);
@@ -148,31 +155,47 @@ const ApexRace = (() => {
   // The right-hand normal of the track at segment i (y points down).
   const normal = i => { const h = shape.head[i % N]; return [-Math.sin(h), Math.cos(h)]; };
 
-  // Speed profile for a car: the fastest it can be going at each segment and still make every
-  // bend ahead, given its grip and brakes. Used by the bots, the braking help and the line colours.
-  function profile(perf, skill) {
-    const grip = perf.grip * gripWet(perf);
-    const top = MAX * perf.top * (1 - wet * 0.04) * skill;
+  const gripWet = perf => 1 - wet * (0.2 - (perf.wet - 0.86) * 0.6);
+  const gripOf = (perf, surface = 1) => (perf.grip / 0.93) * gripWet(perf) * surface;
+  const latGrip = (v, g) => (GRIP + AERO * (v / MAX) ** 2) * g;
+  // The fastest the car can change direction at speed v: the wheel at low speed, grip above it.
+  const steerLock = (v, g) => Math.min(YAW, latGrip(v, g) / Math.max(v / SEG, 8)) * Math.min(1, v / SEG / 8);
+  // How far round the lap a car gets per unit it travels: the inside of a bend is shorter.
+  const advance = (i, x, psi = 0) => Math.cos(psi) / clamp(1 - x * RW * segments[i].curve / K, 0.55, 1.6);
+
+  // The road's heading at any distance, blended between segments as the 3D view draws it.
+  function headAt(z) {
+    const t = (((z % trackLen) + trackLen) % trackLen) / SEG, i = Math.floor(t) % N;
+    const a = shape.head[i], d = shape.head[(i + 1) % N] - a;
+    return a + Math.atan2(Math.sin(d), Math.cos(d)) * (t - Math.floor(t));
+  }
+
+  // Speed profile for a car on the racing line: the fastest it can be at each segment and
+  // still make every bend ahead. skill scales it (bots); commit is how much of its braking
+  // it dares to use. Used by the bots, the braking help, the line colours and the HUD.
+  function profile(perf, skill, commit = 0.82) {
+    const g = gripOf(perf);
+    // The ceiling leaves room for DRS: they aren't a reason to brake.
+    const top = MAX * perf.top * (1 - wet * 0.04) * Math.min(skill, 1.02) * 1.1;
     const v = new Float32Array(N);
     for (let i = 0; i < N; i++) {
-      let m = 0;
-      for (let k = 0; k < 4; k++) m = Math.max(m, Math.abs(shape.curve[(i + k) % N]));
-      v[i] = Math.min(top, MAX * (grip * 0.92 / (Math.max(m, 0.05) * C)) * skill);
+      const den = Math.abs(race.curv[i]) - AERO * g / (MAX / SEG) ** 2;
+      v[i] = Math.min(top, den > 0 ? Math.sqrt(GRIP * g / den) * SEG * skill * (segments[i].dirt ? 0.9 : 1) : top);
     }
-    const dec = BRAKE * perf.brake * 0.78;
+    const dec = BRAKE * perf.brake * commit;
     for (let pass = 0; pass < 2; pass++) for (let i = N - 1; i >= 0; i--) {
       const nx = v[(i + 1) % N];
-      v[i] = Math.min(v[i], Math.sqrt(nx * nx + 2 * dec * SEG));
+      v[i] = Math.min(v[i], Math.sqrt(nx * nx + 2 * dec * race.len[i] * SEG));
     }
     return v;
   }
-  const gripWet = perf => 1 - wet * (0.2 - (perf.wet - 0.86) * 0.6);
+  const profileFor = c => (c.you ? profile(c.perf, 1) : profile(c.perf, c.skill, 0.72 + 0.055 * (D.LEVELS[cfg?.level ?? 1].ai)));
 
   // ---------- Session setup ----------
 
   function makeCar(entry, i) {
     return {
-      ...entry, i, x: 0, speed: 0, dist: 0, lane: 0, lapsDone: 0, lapStart: 0, best: Infinity, lapTimes: [],
+      ...entry, i, x: 0, speed: 0, dist: 0, off: 0, psi: 0, adv: 1, lapsDone: 0, lapStart: 0, best: Infinity, lapTimes: [],
       finished: false, finishT: 0, slip: 0, drs: false, drsOK: false, mistake: 0, prof: null,
       clean: true, cleanLaps: 0, offT: 0, steer: 0,
     };
@@ -192,18 +215,20 @@ const ApexRace = (() => {
     const field = solo ? c.field.filter(e => e.you) : c.field;
     cars = field.map(makeCar);
     player = cars.find(x => x.you);
-    for (const car of cars) car.prof = profile(car.perf, car.you ? 1 : car.skill);
+    for (const car of cars) car.prof = profileFor(car);
     profWet = wet;
     if (solo) {
       player.dist = -SEG * 70;
-      player.speed = MAX * 0.55;
+      player.x = line[idxAt(player.dist)];
+      player.speed = Math.min(MAX * 0.55, player.prof[idxAt(player.dist)]);
       player.lapStart = null;
     } else {
       const order = c.grid ? c.grid.map(i => cars[i]) : cars;
       order.forEach((car, k) => {
         car.grid = k + 1;
         car.dist = -(k + 1) * SEG * GRID_GAP - SEG * 2;
-        car.x = car.lane = k % 2 ? 0.42 : -0.42;
+        car.x = k % 2 ? 0.42 : -0.42;
+        car.off = car.x - line[idxAt(car.dist)];
       });
     }
     ghost = c.ghost ? { samples: c.ghost.s, best: c.ghost.t, dist: 0, x: 0, on: false } : null;
@@ -219,7 +244,7 @@ const ApexRace = (() => {
     player.overtakes = 0;
     player.prevPos = player.grid || 1;
     player.drsUses = 0;
-    player.assisted = !!(S.data.settings.brakeHelp || S.data.settings.steerHelp || touchAuto());
+    player.assisted = !!(S.data.settings.brakeHelp || touchAuto());
     engine.start();
     const name = { practice: 'Practice', quali: 'Qualifying', trial: 'Time trial', race: 'Race', live: 'Live race' }[c.session];
     Sports.sting(`${spec.name}`, `${name} · ${laps} lap${laps === 1 ? '' : 's'} · ${D.COND_NAMES[cond]}`, '#ffc53d', 2.6);
@@ -331,40 +356,43 @@ const ApexRace = (() => {
     const i = idxAt(p.dist), seg = segments[i];
     const pct = p.speed / MAX;
     const set = S.data.settings;
-    let surface = seg.dirt ? 0.82 : 1;
-    const grip = p.perf.grip * gripWet(p.perf) * surface;
+    const surface = seg.dirt ? 0.82 : 1;
     let steer = input.steer, gas = input.gas, brake = input.brake;
     const auto = AUTOPILOT || state === 'finished';
-    if (auto) ({ steer, gas, brake } = botDrive(p, dt));
+    if (auto) ({ steer, gas, brake } = autoDrive(p));
     const touchAutoOn = touchAuto();
     if (touchAutoOn) gas = !brake;
-    // Braking help: brake for you when you're too fast for what's ahead.
-    if (!auto && (set.brakeHelp || touchAutoOn)) {
+    // Braking help (off unless chosen): brakes when you're too fast for what's ahead.
+    if (!auto && set.brakeHelp) {
       const tgt = p.prof[(i + 2) % N];
       if (p.speed > tgt * 1.01) { brake = true; gas = false; }
       else if (p.speed > tgt * 0.985 && gas) gas = false;
     }
-    // Steering help: drift toward the racing line when you aren't steering, and away from the edge.
-    if (!auto && (set.steerHelp || touchAutoOn) && Math.abs(steer) < 0.1) steer = clamp((line[(i + 6) % N] - p.x) * 3, -0.7, 0.7);
-    if (!auto && (set.steerHelp || touchAutoOn) && Math.abs(p.x) > 0.9 && Math.sign(steer) !== -Math.sign(p.x)) steer = -Math.sign(p.x) * 0.8;
     p.steer = steer;
+    p.brake = brake;
+    p.gas = gas;
 
-    if (state === 'lights') { p.speed = 0; p.steerV = 0; return; }
+    if (state === 'lights') { p.speed = 0; p.steerV = 0; p.psi = 0; p.adv = 1; return; }
 
-    // Steering builds up over a moment rather than snapping, is quicker at middling speeds
-    // than flat out, and scrubs a little speed when held hard. The bend pushes you wide.
+    // The wheel turns the car and nothing else does: in a bend you hold it in yourself, or
+    // you go straight on off the road. Above a corner's speed, grip runs out and it washes wide.
     p.steerV = p.steerV || 0;
-    p.steerV += (steer - p.steerV) * Math.min(1, dt * (Math.abs(steer) > Math.abs(p.steerV) ? 9 : 14));
-    const turn = pct < 0.35 ? pct / 0.35 : 1 - (pct - 0.35) * 0.35;
-    p.x += p.steerV * dt * 2.1 * turn * Math.min(1, pct * 3);
-    p.x -= dt * 2 * pct * pct * seg.curve * C / grip;
-    if (Math.abs(p.steerV) > 0.6 && pct > 0.5) p.speed -= MAX * 0.04 * Math.abs(p.steerV) * dt;
+    p.steerV += (steer - p.steerV) * Math.min(1, dt * (Math.abs(steer) > Math.abs(p.steerV) ? 7 : 10));
+    const g = gripOf(p.perf, surface) * (Math.abs(p.x) > 1.12 ? 0.6 : 1);
+    const vs = p.speed / SEG, yawMax = steerLock(p.speed, g);
+    p.adv = advance(i, p.x, p.psi);
+    p.yawRate = p.steerV * yawMax;
+    const bend = headAt(p.dist + p.speed * p.adv * dt) - headAt(p.dist);
+    p.psi += p.yawRate * dt - Math.atan2(Math.sin(bend), Math.cos(bend));
+    p.psi = clamp(p.psi, -1.1, 1.1);
+    p.x += vs * Math.sin(p.psi) / RW * dt;
+    if (Math.abs(p.steerV) > 0.92 && Math.abs(seg.curve) / K * vs > yawMax * 0.95 && pct > 0.2) p.speed -= MAX * 0.05 * dt;
 
     // DRS: opens on its own in a zone if you're eligible; closes when you brake.
     updateDrs(p, i, brake);
     const top = MAX * p.perf.top * (1 - wet * 0.04) * (p.drs ? 1.06 : 1) * (p.slip > 0.4 ? 1.035 : 1);
-    if (gas) p.speed += ACCEL * p.perf.accel * (1.25 - pct * 0.6) * dt * (p.speed < top ? 1 : 0);
-    else if (brake) p.speed -= BRAKE * p.perf.brake * dt;
+    if (brake) p.speed -= BRAKE * p.perf.brake * dt;
+    else if (gas) p.speed += ACCEL * p.perf.accel * (1.25 - pct * 0.6) * dt * (p.speed < top ? 1 : 0);
     else p.speed += DECEL * dt;
     if (p.speed > top) p.speed = Math.max(top, p.speed + DECEL * dt);
 
@@ -379,18 +407,21 @@ const ApexRace = (() => {
       if (Math.random() < 0.5) fx.dust(W / 2 + (Math.random() - 0.5) * 140, H - 30, 2, gravel ? '#d8c890' : theme.grass[0], 70);
       if (Math.random() < 0.1) shakeAmt = Math.max(shakeAmt, 2);
     }
-    // Walls on street circuits and in tunnels.
+    // Walls on street circuits and in tunnels: the harder the angle in, the more it costs.
     if ((spec.style === 'street' || seg.tunnel) && ax > 1.17) {
+      const into = Math.max(0, Math.sin(p.psi) * Math.sign(p.x));
       p.x = Math.sign(p.x) * 1.1;
-      p.speed *= 0.72;
+      p.speed *= 1 - Math.min(0.5, into * 1.5 + 0.2);
+      p.psi = -Math.sign(p.x) * 0.05;
       p.clean = false;
-      crash(0.8);
+      crash(0.4 + into * 2);
     } else if (ax > 1) {
       for (const sp of seg.sprites) {
         const s = A.sprite(sp.kind, sp.board);
         const half = s.world / ROAD / 2;
         if (Math.abs(p.x - sp.offset) < half + CAR_W / ROAD / 2 && Math.sign(p.x) === Math.sign(sp.offset) && Math.abs(sp.offset) > 1.2) {
           p.speed = MAX / 7;
+          p.psi = 0;
           p.x = sp.offset > 0 ? sp.offset - half - CAR_W / ROAD / 2 - 0.02 : sp.offset + half + CAR_W / ROAD / 2 + 0.02;
           p.clean = false;
           crash();
@@ -398,6 +429,7 @@ const ApexRace = (() => {
         }
       }
     }
+    if (Math.abs(p.x) > 3.5) p.psi = 0;
     p.x = clamp(p.x, -3.5, 3.5);
     p.speed = clamp(p.speed, 0, MAX * 1.15);
 
@@ -451,8 +483,8 @@ const ApexRace = (() => {
         a.knock = -s * 0.5; b.knock = s * 0.5;
         a.speed *= 0.985; b.speed *= 0.985;
         hit = Math.abs(a.speed - b.speed) * 0.3 + MAX * 0.08;
-        if (!a.you) a.lane = clamp(a.lane - s * 0.15, -0.86, 0.86);
-        if (!b.you) b.lane = clamp(b.lane + s * 0.15, -0.86, 0.86);
+        if (!a.you) a.off = clamp(a.off - s * 0.15, -1.7, 1.7);
+        if (!b.you) b.off = clamp(b.off + s * 0.15, -1.7, 1.7);
       }
       for (const c of [a, b]) c.x = clamp(c.x, -3, 3);
       if ((a.you || b.you) && hit > MAX * 0.03 && (player.hitT || 0) <= 0) {
@@ -503,12 +535,14 @@ const ApexRace = (() => {
     const i = idxAt(c.dist);
     const ai = c.you ? 3 : D.LEVELS[cfg.level ?? 1].ai;
     let target = c.prof[(i + 2) % N];
+    // Off the line in a bend costs a bit of speed.
+    if (Math.abs(race.curv[i]) > 0.008) target *= 1 - 0.07 * Math.min(1, Math.abs(c.off));
     if (!c.you && ai <= 1) {
       c.mistake = Math.max(0, c.mistake - dt);
       if (c.mistake <= 0 && Math.random() < dt * (ai === 0 ? 0.05 : 0.02)) { c.mistake = 1.1; c.wide = Math.random() < 0.5 ? 0.5 : 0; }
       if (c.mistake > 0) target *= 0.8;
     }
-    let want = line[(i + 8) % N] + (c.mistake > 0 ? (c.wide || 0) * -Math.sign(segments[i].curve) : 0);
+    let want = line[(i + 3) % N] + (c.mistake > 0 ? (c.wide || 0) * -Math.sign(segments[i].curve) : 0);
     for (const o of cars) {
       if (o === c) continue;
       const gap = o.dist - c.dist;
@@ -527,9 +561,19 @@ const ApexRace = (() => {
       // Leave a car's width when alongside.
       if (Math.abs(gap) < CAR_LEN && Math.abs(o.x - c.x) < CAR_W / ROAD * 1.25) want = c.x + Math.sign(c.x - o.x || 1) * 0.15;
     }
-    c.lane = lerp(c.lane, clamp(want, -0.86, 0.86), 0.06);
-    const steer = clamp((c.lane - c.x) * 6, -1, 1);
-    return { steer, gas: c.speed < target, brake: c.speed > target * 1.03 };
+    c.off = lerp(c.off, clamp(want, -0.88, 0.88) - line[(i + 3) % N], 0.05);
+    return { gas: c.speed < target, brake: c.speed > target * 1.02 };
+  }
+
+  // Your car driving itself (after the flag, and in the #autopilot test mode).
+  function autoDrive(p) {
+    const i = idxAt(p.dist);
+    const L = Math.round(5 + p.speed / SEG * 0.16);
+    const want = Math.atan((line[(i + L) % N] - p.x) * RW / L);
+    const yawMax = Math.max(0.05, steerLock(p.speed, gripOf(p.perf)));
+    const yaw = segments[(i + 3) % N].curve / K * p.speed / SEG * advance(i, p.x) + (want - p.psi) * 4;
+    const target = p.prof[(i + 3) % N] * 0.97;
+    return { steer: clamp(yaw / yawMax, -1, 1), gas: p.speed < target, brake: p.speed > target * 1.02 };
   }
 
   function updateBot(c, dt) {
@@ -538,12 +582,17 @@ const ApexRace = (() => {
     updateDrs(c, i, ctl.brake);
     if (state === 'lights') return;
     const pct = c.speed / MAX;
-    const top = MAX * c.perf.top * c.skill * (1 - wet * 0.04) * (c.drs ? 1.06 : 1) * (c.slip > 0.4 ? 1.035 : 1);
-    if (ctl.gas) c.speed += ACCEL * c.perf.accel * (1.25 - pct * 0.6) * dt;
-    else if (ctl.brake) c.speed -= BRAKE * c.perf.brake * 0.82 * dt;
+    const top = MAX * c.perf.top * Math.min(c.skill, 1.02) * (1 - wet * 0.04) * (c.drs ? 1.06 : 1) * (c.slip > 0.4 ? 1.035 : 1);
+    const punch = 1 + 0.035 * (D.LEVELS[cfg.level ?? 1].ai - 1);
+    if (ctl.brake) c.speed -= BRAKE * c.perf.brake * dt;
+    else if (ctl.gas) c.speed += ACCEL * c.perf.accel * punch * (1.25 - pct * 0.6) * dt;
     else c.speed += DECEL * dt * 0.4;
     c.speed = clamp(c.speed, 0, top);
-    c.x = clamp(lerp(c.x, c.lane, dt * 2.4), -0.95, 0.95);
+    const was = c.x;
+    c.x = clamp(lerp(c.x, clamp(line[(i + 1) % N] + c.off, -0.92, 0.92), Math.min(1, dt * 10)), -0.95, 0.95);
+    // Which way the car points, for drawing it.
+    c.psi = Math.atan2((c.x - was) * RW, Math.max(0.005, c.speed / SEG * dt));
+    c.adv = advance(i, c.x);
     c.slip = Math.max(0, c.slip - dt * 0.8);
     for (const o of cars) {
       if (o === c) continue;
@@ -558,8 +607,10 @@ const ApexRace = (() => {
     const k = Math.floor(player.dist / trackLen);
     player.dist = Math.max(0, k) * trackLen - SEG * 70;
     if (k >= 1) player.lapsDone = k - 1;
-    player.speed = MAX * 0.55;
-    player.x = 0;
+    player.x = line[idxAt(player.dist)];
+    player.psi = 0;
+    player.steerV = 0;
+    player.speed = Math.min(MAX * 0.55, player.prof[idxAt(player.dist)]);
     player.lapStart = null;
     player.clean = true;
     player.ghostRec = [];
@@ -587,7 +638,7 @@ const ApexRace = (() => {
       dark = clamp((prog - 0.3) / 0.35, 0, 1);
       if (was < 0.5 && dark >= 0.5) flash('LIGHTS ON', '#ffd86b', 2);
     }
-    if (Math.abs(wet - profWet) > 0.08) { for (const c of cars) c.prof = profile(c.perf, c.you ? 1 : c.skill); profWet = wet; }
+    if (Math.abs(wet - profWet) > 0.08) { for (const c of cars) c.prof = profileFor(c); profWet = wet; }
 
     updatePlayer(dt);
     for (const c of cars) if (!c.you && !c.remote) updateBot(c, dt);
@@ -595,7 +646,7 @@ const ApexRace = (() => {
     if (cfg.session === 'live') cfg.live?.tick(dt, player);
     for (const c of cars) {
       const before = c.dist;
-      c.dist += c.speed * dt;
+      c.dist += c.speed * dt * (c.remote ? 1 : c.adv);
       if (c.remote) { followRemote(c, dt); continue; }
       if (c.finished) continue;
       if (before < 0 && c.dist >= 0) { c.lapStart = raceT; c.clean = true; if (c.you) { c.ghostRec = []; if (ghost?.samples) ghost.on = true; } }
@@ -623,11 +674,10 @@ const ApexRace = (() => {
       if (pos < player.prevPos) { player.overtakes += player.prevPos - pos; }
       player.prevPos = pos;
     }
-    const seg = segAt(player.dist);
-    const pct = player.speed / MAX;
-    skyOff += seg.curve * pct * 0.0008;
-    farOff += seg.curve * pct * 0.0016;
-    midOff += seg.curve * pct * 0.0032;
+    const swing = (player.yawRate || 0) * K * dt;
+    skyOff += swing * 0.0008;
+    farOff += swing * 0.0016;
+    midOff += swing * 0.0032;
     if (state === 'finished') {
       finishT += dt;
       if (finishT > (solo() ? 1.2 : 3.5) && !done) report();
@@ -647,7 +697,7 @@ const ApexRace = (() => {
       if (c.you) {
         if (c.clean) {
           c.cleanLaps++;
-          if (S.cleanLap(spec.id)) flash('RACING LINE UNLOCKED', '#3ddc84', 2.5);
+          if (S.cleanLap(spec.id)) flash('CIRCUIT LEARNED', '#3ddc84', 2.5);
         }
         const isBest = valid && lap <= c.best;
         if (solo()) fx.text(W / 2, H * 0.32, `${fmt(lap)}${!valid ? ' INVALID' : isBest ? ' BEST' : ''}`, !valid ? '#ff5d5d' : isBest ? '#b07aff' : '#ffffff', 30);
@@ -699,7 +749,7 @@ const ApexRace = (() => {
       best: player.best, lapTimes: player.lapTimes, cleanLaps: player.cleanLaps, grid: player.grid,
       overtakes: player.overtakes, drsUses: player.drsUses, fastest: fastest ? fastest.i : -1,
       ghost: player.best < Infinity && player.bestGhost ? { t: player.best, s: player.bestGhost } : null,
-      assisted: player.assisted || !!(S.data.settings.brakeHelp || S.data.settings.steerHelp),
+      assisted: player.assisted || !!S.data.settings.brakeHelp,
     };
     document.body.classList.remove('apex-driving');
     // Online, the race carries on behind the results until the host has everyone's times.
@@ -712,16 +762,17 @@ const ApexRace = (() => {
   function simLap(entry) {
     const saved = cars, st = state;
     const c = makeCar(entry, 0);
-    c.prof = profile(c.perf, c.skill);
+    c.prof = profileFor(c);
     c.dist = -SEG * 120;
     c.speed = MAX * 0.6;
+    c.x = line[idxAt(c.dist)];
     cars = [c];
     state = 'racing';
     let t = 0, t0 = null;
     for (let k = 0; k < 60 * 400; k++) {
       updateBot(c, STEP);
       const before = c.dist;
-      c.dist += c.speed * STEP;
+      c.dist += c.speed * STEP * c.adv;
       t += STEP;
       if (before < 0 && c.dist >= 0) t0 = t;
       if (t0 !== null && c.dist >= trackLen) break;
@@ -918,10 +969,12 @@ const ApexRace = (() => {
     const sky = dark >= 1 && bgNight ? bgNight : bgDay;
     const lift = clamp(playerY * 0.004, -40, 60);
     const layers = bg => {
+      c.imageSmoothingEnabled = true;
       c.drawImage(bg.sky, 0, 0, W, H);
+      const k = bg.sky.width / W;
       for (const [img, off] of [[bg.far, farOff + (back ? 0.5 : 0)], [bg.mid, midOff + (back ? 0.5 : 0)]]) {
         const sx = ((off * W) % W + W) % W;
-        c.drawImage(img, sx, 0, W, H, 0, lift, W, H);
+        c.drawImage(img, sx * k, 0, W * k, H * k, 0, lift, W, H);
       }
     };
     layers(sky);
@@ -934,6 +987,14 @@ const ApexRace = (() => {
     hz.addColorStop(0, fogC + '00'); hz.addColorStop(0.5, fogC + 'cc'); hz.addColorStop(1, fogC + '00');
     c.fillStyle = hz;
     c.fillRect(0, hy0 - 30, W, 70);
+  }
+
+  // The line's colour at a segment: red where you must be braking now, amber in a corner
+  // taken near the limit, green where you can keep your foot in.
+  function lineColor(i) {
+    const v = player.prof[i];
+    if (player.speed > v * 1.02) return '#ff3a3a';
+    return v < MAX * player.perf.top * 0.94 && player.speed > v * 0.88 ? '#ffc53d' : '#3ddc84';
   }
 
   // dir 1: ahead (chase/cockpit). dir -1: looking back.
@@ -961,7 +1022,7 @@ const ApexRace = (() => {
     if (ghost?.on && cam !== 'top') segAt(ghost.dist).cars.push({ ghost: true, dist: ghost.dist, x: ghost.x, livery: player.livery });
 
     const set = S.data.settings;
-    const showLine = set.line && S.lineUnlocked(spec.id) && !looking && state !== 'lights';
+    const showLine = set.line && !looking && state !== 'lights';
     const px = (dir > 0 ? player.x : -player.x) * ROAD;
     let maxy = H, x = 0, dx = -(base.curve * (dir > 0 ? basePct : 1 - basePct));
     const drawn = [];
@@ -985,10 +1046,7 @@ const ApexRace = (() => {
       if (seg.n.z <= DEPTH || seg.f.y >= seg.n.y || seg.f.y >= maxy) { seg.hidden = true; continue; }
       seg.hidden = false;
       seg.lineCol = null;
-      if (showLine && dir > 0) {
-        const v = player.prof[idx];
-        seg.lineCol = player.speed > v * 1.03 ? '#ff3a3a' : player.speed > v * 0.9 ? '#ffc53d' : 'rgba(61,220,132,0.85)';
-      }
+      if (showLine && dir > 0) seg.lineCol = lineColor(idx);
       drawSegment(c, seg, seg.fog, dir < 0);
       maxy = seg.n.y;
     }
@@ -1041,6 +1099,19 @@ const ApexRace = (() => {
     c.drawImage(img, 0, 0, img.width, sh, x, y, w, h - clipH);
   }
 
+  // A soft spot of light in one colour, drawn once and stretched.
+  const glows = {};
+  function glowDot(rgb, a) {
+    if (!glows[rgb]) {
+      const [cv, g] = mk(64, 64);
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, `rgba(${rgb},${a})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      glows[rgb] = cv;
+    }
+    return glows[rgb];
+  }
+
   // Night lighting: darken, then add the light sources back.
   function lightPass(c, w, h, k, scaleX) {
     if (k <= 0) return;
@@ -1051,10 +1122,9 @@ const ApexRace = (() => {
     c.fillRect(0, 0, w, h);
     c.globalCompositeOperation = 'lighter';
     for (const [x, y, r, col] of lights) {
-      const R = Math.max(2, r * scaleX);
-      c.fillStyle = col === '#ff3030' ? `rgba(255,60,40,${0.25 * k})` : `rgba(255,220,140,${0.16 * k})`;
-      c.fillRect(Math.round(x * scaleX - R), Math.round(y * scaleX - R * 0.6), Math.round(R * 2), Math.round(R * 1.2));
-      c.fillRect(Math.round(x * scaleX - R / 2), Math.round(y * scaleX - R * 0.3), Math.round(R), Math.round(R * 0.6));
+      const R = Math.max(2, r * scaleX) * 1.4;
+      c.globalAlpha = Math.min(1, k);
+      c.drawImage(glowDot(col === '#ff3030' ? '255,60,40' : '255,220,140', col === '#ff3030' ? 0.4 : 0.3), x * scaleX - R, y * scaleX - R * 0.6, R * 2, R * 1.2);
     }
     c.restore();
   }
@@ -1067,10 +1137,10 @@ const ApexRace = (() => {
     c.fillRect(0, 0, w, h);
     c.fillStyle = 'rgba(210,225,255,0.45)';
     const t = performance.now() / 1000;
-    const n = Math.round(90 * k);
+    const n = Math.round(90 * k * unit);
     for (let i = 0; i < n; i++) {
       const sx = Math.floor((i * 137.5 + t * 30 * (1 + (i % 3) * 0.3)) % w), sy = Math.floor((i * 53 + t * 300 * unit * (1 + (i % 4) * 0.2)) % h);
-      c.fillRect(sx, sy, 1, 3 * unit);
+      c.fillRect(sx, sy, Math.ceil(unit / 2), 3 * unit);
     }
     c.restore();
   }
@@ -1087,7 +1157,7 @@ const ApexRace = (() => {
     const st = player.steer;
     A.cockpitTyre(c, 6 + st * 3, 126, 46, 54, roll, L.stripe);
     A.cockpitTyre(c, 268 + st * 3, 126, 46, 54, roll, L.stripe);
-    c.drawImage(A.cockpit(L), 0, 0);
+    c.drawImage(A.cockpit(L), 0, 0, 320, 180);
     // Mirrors show the cars close behind.
     for (const o of cars) {
       if (o === player) continue;
@@ -1105,7 +1175,7 @@ const ApexRace = (() => {
     c.save();
     c.translate(160, 166);
     c.rotate(st * 0.6);
-    c.drawImage(wheel, -42, -20);
+    c.drawImage(wheel, -42, -20, 84, 40);
     c.restore();
   }
 
@@ -1173,11 +1243,10 @@ const ApexRace = (() => {
       c.restore();
     }
     // Racing line.
-    if (S.data.settings.line && S.lineUnlocked(spec.id)) {
+    if (S.data.settings.line) {
       for (let k = 0; k < 160; k += 2) {
         const i = (pi + k) % N, [x0, y0] = shape.pts[i], [nx, ny] = normal(i);
-        const v = player.prof[i];
-        c.fillStyle = player.speed > v * 1.03 ? '#ff3a3a' : player.speed > v * 0.9 ? '#ffc53d' : '#3ddc84';
+        c.fillStyle = lineColor(i);
         c.fillRect(x0 + nx * line[i] * HW - 0.3, y0 + ny * line[i] * HW - 0.3, 0.6, 0.6);
       }
     }
@@ -1192,26 +1261,42 @@ const ApexRace = (() => {
         if (sp.wall) continue;
         c.fillStyle = spr.top || '#888';
         const big = sp.kind === 'stand' || sp.kind === 'hangar' || sp.kind === 'building' || sp.kind === 'tent';
-        if (big) { c.save(); c.translate(sx, sy); c.rotate(shape.head[i]); c.fillRect(-5, -2.5, 10, 5); c.fillStyle = 'rgba(0,0,0,0.2)'; c.fillRect(-5, 1.5, 10, 1); c.restore(); }
+        if (big) {
+          c.save(); c.translate(sx, sy); c.rotate(shape.head[i]);
+          const roof = c.fillStyle;
+          c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(-4.4, -1.9, 10, 5);
+          c.fillStyle = roof; c.fillRect(-5, -2.5, 10, 5);
+          c.fillStyle = 'rgba(255,255,255,0.16)'; c.fillRect(-5, -2.5, 10, 2.4);
+          c.fillStyle = 'rgba(0,0,0,0.2)'; for (let k = -3; k < 5; k += 2) c.fillRect(k, -2.5, 0.25, 5);
+          c.restore();
+        }
         else if (sp.kind === 'billboard' || sp.kind === 'barrier') { c.save(); c.translate(sx, sy); c.rotate(shape.head[i]); c.fillRect(-2.5, -0.4, 5, 0.8); c.restore(); }
-        else if (sp.kind === 'lamp' || sp.kind === 'flag') { c.fillRect(sx - 0.4, sy - 0.4, 0.8, 0.8); if (sp.kind === 'lamp' && dark > 0) lights.push([sx, sy, 1.2]); }
-        else { c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(sx - 1.2, sy - 0.8, 2.6, 2.6); c.fillStyle = spr.top; c.fillRect(sx - 1.4, sy - 1.4, 2.8, 2.8); }
+        else if (sp.kind === 'lamp' || sp.kind === 'flag') { c.fillRect(sx - 0.4, sy - 0.4, 0.8, 0.8); if (sp.kind === 'lamp' && dark > 0) lights.push([sx, sy, 9]); }
+        else {
+          const dot = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
+          dot(sx + 0.6, sy + 0.8, 2, 'rgba(0,0,0,0.25)');
+          dot(sx, sy, 1.9, spr.top);
+          dot(sx + 0.3, sy + 0.4, 1.3, 'rgba(0,0,0,0.12)');
+          dot(sx - 0.5, sy - 0.5, 0.8, 'rgba(255,255,255,0.18)');
+        }
       }
     }
     // Cars.
     const drawCar = (car, alpha = 1) => {
       const [x, y, h] = worldPos(car.dist, car.x);
-      const img = A.carTop(car.livery);
+      const img = A.carTopHD(car.livery);
       c.save();
       c.translate(x, y);
-      c.rotate(h + Math.PI / 2 + (car.you ? player.steer * 0.12 : 0));
-      const w = 12 / TOPZ, hh = 26 / TOPZ;
+      c.rotate(h + Math.PI / 2 + (car.psi || 0));
+      const w = 24 / TOPZ, hh = 52 / TOPZ;
       c.globalAlpha = alpha;
-      c.fillStyle = 'rgba(0,0,0,0.3)';
-      c.fillRect(-w / 2 + 0.3, -hh / 2 + 0.5, w, hh);
+      c.imageSmoothingEnabled = true;
+      c.fillStyle = 'rgba(0,0,0,0.25)';
+      c.beginPath(); c.roundRect(-w / 2 + 0.4, -hh / 2 + 0.6, w, hh, 1); c.fill();
       c.drawImage(img, -w / 2, -hh / 2, w, hh);
       c.restore();
       if (dark > 0 || wet > 0.3) { const [rx, ry] = worldPos(car.dist - SEG * 3, car.x); lights.push([rx, ry, 1.6, '#ff3030']); }
+      if (dark > 0 && car.livery === player.livery) { const [hx, hy] = worldPos(car.dist + SEG * 7, car.x); lights.push([hx, hy, 8]); }
     };
     if (ghost?.on) drawCar({ dist: ghost.dist, x: ghost.x, livery: player.livery }, 0.45);
     for (const car of cars) if (!car.you) drawCar(car);
@@ -1235,11 +1320,19 @@ const ApexRace = (() => {
 
   function hud() {
     const pos = position(player);
-    const pill = (x, y, w, h, a = 0.72) => { ctx.fillStyle = `rgba(10,12,20,${a})`; ctx.fillRect(x, y, w, h); ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x, y, w, 2); };
-    const txt = (s, x, y, size, col = '#f4f4f4', align = 'left') => { ctx.font = `${size}px ${FONT}`; ctx.textAlign = align; ctx.fillStyle = '#000'; ctx.fillText(s, x + 2, y + 2); ctx.fillStyle = col; ctx.fillText(s, x, y); };
+    // Panels share one shape: dark glass with clipped pixel corners.
+    const chamfer = (x, y, w, h, fill, k = 6) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(x + k, y); ctx.lineTo(x + w - k, y); ctx.lineTo(x + w, y + k); ctx.lineTo(x + w, y + h - k);
+      ctx.lineTo(x + w - k, y + h); ctx.lineTo(x + k, y + h); ctx.lineTo(x, y + h - k); ctx.lineTo(x, y + k);
+      ctx.closePath(); ctx.fill();
+    };
+    const pill = (x, y, w, h, a = 0.72) => chamfer(x, y, w, h, `rgba(12,14,24,${a})`);
+    const txt = (s, x, y, size, col = '#f4f4f4', align = 'left') => { ctx.font = `${size}px ${FONT}`; ctx.textAlign = align; if (col !== '#1a1c2c') { ctx.fillStyle = '#000'; ctx.fillText(s, x + 2, y + 2); } ctx.fillStyle = col; ctx.fillText(s, x, y); };
     ctx.textBaseline = 'alphabetic';
     // Position tower (left), lap timer (top right, under the map).
-    const box = (x, y, w, h) => { ctx.fillStyle = 'rgba(26,28,44,0.92)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#3a3f58'; ctx.lineWidth = 3; ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3); };
+    const box = (x, y, w, h) => { pill(x, y, w, h, 0.82); ctx.fillStyle = '#ffc53d'; ctx.fillRect(x + 6, y, w - 12, 3); };
     const tag = n => n.replace(/^.\. /, '').slice(0, 3).toUpperCase();
     const lapT = player.lapStart === null || state === 'lights' ? 0 : Math.max(0, raceT - player.lapStart);
     if (solo()) {
@@ -1284,19 +1377,37 @@ const ApexRace = (() => {
       if (car.you) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(mx + 10 + x - r, my + 10 + y - r, r * 2, r * 2); }
     }
 
-    box(W - 202, mapPts.h + 40, 190, 50);
-    txt(fmt(lapT).replace(/(\.\d)\d\d$/, '$1'), W - 107, mapPts.h + 74, 16, player.clean ? '#f4f4f4' : '#ff5d5d', 'center');
-    if (!solo() && isFinite(player.best)) txt(`BEST ${fmt(player.best)}`, W - 107, mapPts.h + 106, 8, '#b07aff', 'center');
-    if (ghost && isFinite(ghost.best)) txt(`GHOST ${fmt(ghost.best)}`, W - 107, mapPts.h + 106, 8, '#9aa3b5', 'center');
+    const ty = mapPts.h + 40, gap = lapDelta(lapT);
+    box(W - 202, ty, 190, gap === null ? 50 : 76);
+    txt(fmt(lapT).replace(/(\.\d)\d\d$/, '$1'), W - 107, ty + 34, 16, player.clean ? '#f4f4f4' : '#ff5d5d', 'center');
+    if (gap !== null) {
+      chamfer(W - 190, ty + 46, 166, 22, gap <= 0 ? '#1f7a46' : '#8a2a2a', 4);
+      txt(`${gap <= 0 ? '-' : '+'}${Math.abs(gap).toFixed(2)}`, W - 107, ty + 62, 10, '#ffffff', 'center');
+    }
+    const under = ty + (gap === null ? 68 : 94);
+    if (!solo() && isFinite(player.best)) txt(`BEST ${fmt(player.best)}`, W - 107, under, 8, '#b07aff', 'center');
+    if (ghost && isFinite(ghost.best)) txt(`GHOST ${fmt(ghost.best)}`, W - 107, under, 8, '#9aa3b5', 'center');
 
-    // Speed and gear.
+    // Dash: rev lights, gear, speed, and what your feet are doing.
     const gear = engine.update(player.speed, state === 'lights');
     if (cam !== 'cockpit') {
-      box(W - 182, H - 96, 170, 84);
-      txt(String(Math.round(player.speed * KMH)), W - 104, H - 50, 22, '#f4f4f4', 'right');
-      txt('KM/H', W - 104, H - 26, 7, '#9aa3b5', 'right');
-      ctx.fillStyle = '#ffd84a'; ctx.fillRect(W - 90, H - 84, 64, 60);
-      txt(player.speed < 3 ? 'N' : String(gear), W - 58, H - 38, 26, '#1a1c2c', 'center');
+      const dx = W - 252, dy = H - 112;
+      box(dx, dy, 240, 100);
+      const revs = player.speed < 3 ? 0 : clamp((player.speed / MAX) * 8 - (gear - 1), 0, 1);
+      for (let k = 0; k < 12; k++) {
+        const on = k < Math.round(revs * 12);
+        ctx.fillStyle = on ? (k < 6 ? '#3ddc84' : k < 9 ? '#ffd84a' : '#ff4a4a') : 'rgba(255,255,255,0.1)';
+        ctx.fillRect(dx + 14 + k * 18, dy + 12, 14, 8);
+      }
+      chamfer(dx + 14, dy + 30, 56, 58, '#ffd84a');
+      txt(player.speed < 3 ? 'N' : String(gear), dx + 44, dy + 74, 26, '#1a1c2c', 'center');
+      txt(String(Math.round(player.speed * KMH)), dx + 176, dy + 66, 22, '#f4f4f4', 'right');
+      txt('KM/H', dx + 176, dy + 86, 7, '#9aa3b5', 'right');
+      for (const [k, on, col] of [[0, player.brake, '#ff4a4a'], [1, player.gas, '#3ddc84']]) {
+        const x = dx + 190 + k * 20;
+        ctx.fillStyle = on ? col : 'rgba(255,255,255,0.1)';
+        ctx.fillRect(x, dy + 30, 14, 58);
+      }
     }
     // Indicators: SLIPSTREAM, DRS, REAR.
     const ind = (label, on, col, x) => { pill(x, H - 40, 108, 28, 0.6); txt(label, x + 54, H - 20, 8, on ? col : 'rgba(255,255,255,0.25)', 'center'); if (on) { ctx.fillStyle = col; ctx.fillRect(x, H - 40, 108, 3); } };
@@ -1305,6 +1416,8 @@ const ApexRace = (() => {
     ind('SLIPSTREAM', player.slip > 0.4, '#ffffff', 12);
     ind('DRS', player.drs || zone, player.drs ? '#3ddc84' : '#ffc53d', 128);
     ind(looking ? 'LOOKING' : 'REAR', behind || looking, '#ff5d5d', 244);
+
+    if (state === 'racing' && !player.finished) cornerCue(txt, pill, chamfer);
 
     // Start lights: five reds, then out.
     if (state === 'lights' || (state === 'racing' && raceT < 1 && !solo())) {
@@ -1320,7 +1433,7 @@ const ApexRace = (() => {
     }
     if (msg && msg.t > 0) {
       msg.t -= 1 / 60;
-      txt(msg.text, W / 2, 130, 14, msg.color, 'center');
+      txt(msg.text, W / 2, 150, 14, msg.color, 'center');
     }
     if (state === 'finished') {
       ctx.fillStyle = 'rgba(10,12,20,0.75)';
@@ -1329,6 +1442,58 @@ const ApexRace = (() => {
       txt(solo() ? `SESSION OVER  ${fmt(player.best)}` : `CHEQUERED FLAG  P${pos}`, W / 2, H * 0.28 + 48, 22, '#ffffff', 'center');
     }
     Sports.drawSting(ctx, W, H, 1 / 60);
+  }
+
+  // Top centre: which way the next corner goes, the speed to take it at, how far off it is,
+  // and a flashing BRAKE when you are about to run out of road.
+  function cornerCue(txt, pill, chamfer) {
+    const i = idxAt(player.dist);
+    let next = null, away = Infinity;
+    for (const c of corners) {
+      const [from, to] = c;
+      const d = i >= from && i <= to ? 0 : (from - i + N) % N;
+      if (d < away) { away = d; next = c; }
+    }
+    const braking = player.speed > player.prof[(i + 3) % N] * 1.02;
+    const x = W / 2 - 120, y = 14;
+    if (next && away < 260) {
+      const [from, to, side] = next;
+      let slow = Infinity;
+      for (let k = from; k <= to; k++) slow = Math.min(slow, player.prof[k]);
+      const flat = slow > MAX * player.perf.top * 0.94;
+      const tight = slow < MAX * 0.42 ? 3 : slow < MAX * 0.62 ? 2 : 1;
+      const col = flat ? '#3ddc84' : tight === 3 ? '#ff4a4a' : tight === 2 ? '#ff9a3d' : '#ffd84a';
+      pill(x, y, 240, 62, 0.82);
+      // Chevrons point the way; more of them means a slower corner.
+      ctx.fillStyle = col;
+      for (let k = 0; k < (flat ? 1 : tight); k++) {
+        const cx = side > 0 ? x + 186 + k * 14 : x + 54 - k * 14;
+        ctx.beginPath();
+        ctx.moveTo(cx - side * 8, y + 14); ctx.lineTo(cx + side * 8, y + 29); ctx.lineTo(cx - side * 8, y + 44);
+        ctx.lineTo(cx - side * 14, y + 44); ctx.lineTo(cx + side * 2, y + 29); ctx.lineTo(cx - side * 14, y + 14);
+        ctx.closePath(); ctx.fill();
+      }
+      txt(flat ? 'FLAT' : String(Math.round(slow * KMH / 5) * 5), W / 2, y + 34, 18, col, 'center');
+      txt(flat ? (side > 0 ? 'RIGHT' : 'LEFT') : 'KM/H', W / 2, y + 48, 7, '#9aa3b5', 'center');
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 14, y + 54, 212, 4);
+      ctx.fillStyle = col; ctx.fillRect(x + 14, y + 54, 212 * clamp(1 - away / 200, 0, 1), 4);
+    }
+    if (braking && Math.floor(raceT * 8) % 2 === 0) {
+      chamfer(W / 2 - 70, y + 70, 140, 30, '#e03a3a');
+      txt('BRAKE', W / 2, y + 92, 14, '#ffffff', 'center');
+    }
+  }
+
+  // Seconds ahead (negative) or behind your best lap at this point of the track.
+  function lapDelta(lapT) {
+    const best = player.bestGhost || ghost?.samples;
+    if (!best || best.length < 2 || player.lapStart === null || player.dist < 0 || lapT < 1) return null;
+    const at = lapPos(player);
+    let lo = 0, hi = best.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (best[m][0] < at) lo = m + 1; else hi = m; }
+    if (lo === 0 || best[lo][0] < at) return null;
+    const [a] = best[lo - 1], [b] = best[lo];
+    return lapT - (lo - 1 + (at - a) / (b - a || 1)) * 0.1;
   }
 
   function updateTopbar() {
@@ -1359,26 +1524,49 @@ const ApexRace = (() => {
 
   // ---------- Loop ----------
 
+  // Moves every car part way from the last physics step to this one for drawing; returns the
+  // true positions so they can be put back.
+  function between(k) {
+    const truth = [];
+    if (state === 'paused') return truth;
+    for (const c of cars) {
+      const w = c.was;
+      if (!w || Math.abs(c.dist - w.dist) > SEG * 4) continue;
+      truth.push([c, c.dist, c.x, c.psi]);
+      c.dist = lerp(w.dist, c.dist, k);
+      c.x = lerp(w.x, c.x, k);
+      c.psi = lerp(w.psi, c.psi, k);
+    }
+    return truth;
+  }
+
   let last = performance.now(), acc = 0, idleDraw = null;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (player && (state === 'lights' || state === 'racing' || state === 'finished')) {
       acc += dt;
-      while (acc >= STEP) { step(STEP); acc -= STEP; }
+      while (acc >= STEP) {
+        for (const c of cars) { c.was = c.was || {}; c.was.dist = c.dist; c.was.x = c.x; c.was.psi = c.psi; }
+        step(STEP);
+        acc -= STEP;
+      }
     } else acc = 0;
     ctx.save();
     if (shakeAmt > 0.3) ctx.translate((Math.random() - 0.5) * shakeAmt, (Math.random() - 0.5) * shakeAmt);
     shakeAmt = Math.max(0, shakeAmt - dt * 30);
     if (player && cfg && state !== 'idle') {
+      const truth = between(acc / STEP);
       ctx.imageSmoothingEnabled = false;
       const inTunnel = segAt(player.dist).tunnel;
       if (cam === 'top' && !looking) {
         lights.length = 0;
         renderTop(tctx);
-        lightPass(tctx, TW, TH, Math.max(dark, inTunnel ? 0.3 : 0), 1);
-        rain(tctx, TW, TH, wet, 1.5);
+        lightPass(tctx, TW, TH, Math.max(dark, inTunnel ? 0.3 : 0) * 0.6, 1);
+        rain(tctx, TW, TH, wet, 3);
+        ctx.imageSmoothingEnabled = true;
         ctx.drawImage(top, 0, 0, W, H);
+        ctx.imageSmoothingEnabled = false;
       } else {
         if (G3) render3DGL(dt, inTunnel);
         else {
@@ -1387,13 +1575,17 @@ const ApexRace = (() => {
         }
         if (cam === 'cockpit' && !looking) cockpitOverlay(lctx);
         else if (!looking) carEffects(lctx);
-        rain(lctx, LW, LH, wet, 1);
+        rain(lctx, LW, LH, wet, RES);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(low, 0, 0, W, H);
+        ctx.imageSmoothingEnabled = false;
       }
       fx.update(state === 'paused' ? 0 : dt);
       fx.draw(ctx);
       hud();
       updateTopbar();
+      for (const [c, dist, x, psi] of truth) { c.dist = dist; c.x = x; c.psi = psi; }
     } else if (idleDraw) {
       idleDraw(ctx, now / 1000);
     }
@@ -1407,6 +1599,7 @@ const ApexRace = (() => {
     const out = G3.render({
       cars, player, mode, SEG, dt: state === 'paused' ? 0 : dt, dark, tunnel: inTunnel,
       ghost: ghost?.on ? { dist: ghost.dist, x: ghost.x, livery: player.livery } : null,
+      line: S.data.settings.line && mode !== 'back' && state !== 'lights' ? { off: line, from: idxAt(player.dist), color: lineColor } : null,
     });
     lctx.save();
     lctx.setTransform(LW / W, 0, 0, LH / H, 0, 0);
@@ -1426,11 +1619,11 @@ const ApexRace = (() => {
     const k = LW / W, x = s.x * k, y = s.y * k, w = s.w * k, h = s.h * k;
     if (wet > 0.3 && player.speed > MAX * 0.3) {
       c.fillStyle = 'rgba(220,230,245,0.4)';
-      for (let i = 0; i < 6; i++) c.fillRect(Math.round(x - w / 2 + Math.random() * w), Math.round(y - h * 0.3 + Math.random() * h * 0.4), 3, 2);
+      for (let i = 0; i < 6; i++) c.fillRect(Math.round(x - w / 2 + Math.random() * w), Math.round(y - h * 0.3 + Math.random() * h * 0.4), 3 * RES, 2 * RES);
     }
     if (Math.abs(player.x) > 1.12 && player.speed > MAX * 0.2) {
       c.fillStyle = segAt(player.dist).gravel ? 'rgba(216,200,144,0.8)' : 'rgba(120,100,60,0.6)';
-      for (let i = 0; i < 5; i++) c.fillRect(Math.round(x - w / 2 + Math.random() * w), Math.round(y - Math.random() * 6), 2, 2);
+      for (let i = 0; i < 5; i++) c.fillRect(Math.round(x - w / 2 + Math.random() * w), Math.round(y - Math.random() * 6 * RES), 2 * RES, 2 * RES);
     }
   }
 

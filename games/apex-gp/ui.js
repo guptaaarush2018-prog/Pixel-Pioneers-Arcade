@@ -69,12 +69,16 @@
 
   // Car previews: rear, top and helmet at 4x with hard pixels.
   function preview(cv, L) {
+    // Twice the laid-out size, so it stays crisp on fine screens.
+    if (cv.width === 340) { cv.width = 680; cv.height = 224; }
     const g = cv.getContext('2d');
-    g.imageSmoothingEnabled = false;
-    g.clearRect(0, 0, cv.width, cv.height);
-    g.drawImage(A.carRear(L, 0), 0, 4, 192, 104);
-    g.drawImage(A.carTop(L), 212, 4, 48, 104);
-    g.drawImage(A.helmet(L.helmet, 10), 276, 24, 60, 60);
+    g.setTransform(2, 0, 0, 2, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.clearRect(0, 0, 340, 112);
+    // The car side on (the top view turned to face right), then the helmet.
+    g.save(); g.translate(132, 56); g.rotate(Math.PI / 2); g.drawImage(A.carTopHD(L, true), -52, -114, 105, 228); g.restore();
+    g.drawImage(A.helmet(L.helmet, 64), 264, 24, 64, 64);
   }
   const previewHtml = () => '<canvas class="ax-preview" width="340" height="112" data-preview></canvas>';
   const fillPreview = (panel, L = S.data.livery) => panel.querySelectorAll('[data-preview]').forEach(cv => preview(cv, L));
@@ -87,11 +91,12 @@
   R.setIdle((ctx, t) => {
     if (!pv) pv = R.preview(backdrop);
     const W = R.W, H = R.H, bg = pv.bgDay;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
     ctx.drawImage(bg.sky, 0, 0, W, H);
-    const off = (t * 8) % W;
-    ctx.drawImage(bg.far, off, 0, W, H, 0, 0, W, H);
-    ctx.drawImage(bg.mid, (off * 2) % W, 0, W, H, 0, 0, W, H);
+    const off = (t * 8) % W, k = bg.sky.width / W;
+    ctx.drawImage(bg.far, off * k, 0, W * k, H * k, 0, 0, W, H);
+    ctx.drawImage(bg.mid, ((off * 2) % W) * k, 0, W * k, H * k, 0, 0, W, H);
+    ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = pv.theme.grass[0];
     ctx.fillRect(0, bg.horizon - 2, W, H);
     ctx.fillStyle = pv.theme.road[0];
@@ -284,7 +289,7 @@
       </div>
       <div class="ax-row">${btn('dev', `Develop car (${c.dp} DP)`)}${btn('standings', 'Standings')}${btn('calendar', 'Calendar')}</div>
       <div class="ax-row">${btn('garage', 'Garage')}${btn('settings', 'Settings')}${back()}</div>
-      <p class="muted-note">Practice: 4 laps, ${5} DP for each clean lap (three clean laps on a circuit unlock its racing line). Qualifying: two flying laps set your grid slot. Skip it and you start from P10.</p>`, {
+      <p class="muted-note">Practice: 4 laps, ${5} DP for each clean lap (three clean laps on a circuit count it as learned). Qualifying: two flying laps set your grid slot. Skip it and you start from P10.</p>`, {
       practice: () => careerSession('practice'),
       quali: () => careerSession('quali'),
       race: () => careerSession('race'),
@@ -338,7 +343,7 @@
         S.commit();
         S.checkTrophies();
         return screen('Practice over', `<p class="big">${fmt(res.best)}</p><p>${res.cleanLaps} clean lap${res.cleanLaps === 1 ? '' : 's'} · <b>+${dp} DP</b></p>
-          <p class="muted-note">${S.lineUnlocked(res.circuit.id) ? 'Racing line unlocked for this circuit.' : `${Math.max(0, 3 - (S.data.lines[res.circuit.id] || 0))} more clean laps to unlock the racing line here.`}</p>`, {}, { button: 'Back to the hub', onAction: careerHub });
+          <p class="muted-note">${S.lineUnlocked(res.circuit.id) ? 'You have learned this circuit.' : `${Math.max(0, 3 - (S.data.lines[res.circuit.id] || 0))} more clean laps to learn this circuit.`}</p>`, {}, { button: 'Back to the hub', onAction: careerHub });
       }
       if (session === 'quali') {
         const { grid, times } = qualiGrid(res);
@@ -645,7 +650,7 @@
     };
     const swatches = (act, cur) => `<div class="ax-swatches">${D.PALETTE.map(col => `<button type="button" class="ax-sw ${col === cur ? 'on' : ''}" data-act="${act}" data-arg="${col}" style="background:${col}" aria-label="${col}"></button>`).join('')}</div>`;
     let body = '';
-    if (tab === 'liveries') body = `<div class="ax-livs">${D.LIVERIES.map(l => { const owned = own.liveries.includes(l.id); return `<button class="ax-liv" type="button" data-act="${owned ? 'use-liv' : 'buy-liv'}" data-arg="${l.id}" ${owned || S.data.credits >= l.cost ? '' : 'disabled'}><canvas width="48" height="26" data-liv="${l.id}"></canvas><span>${esc(l.name)}</span><small>${owned ? 'Owned · use' : `${l.cost} cr`}</small></button>`; }).join('')}</div>`;
+    if (tab === 'liveries') body = `<div class="ax-livs">${D.LIVERIES.map(l => { const owned = own.liveries.includes(l.id); return `<button class="ax-liv" type="button" data-act="${owned ? 'use-liv' : 'buy-liv'}" data-arg="${l.id}" ${owned || S.data.credits >= l.cost ? '' : 'disabled'}><canvas width="208" height="96" data-liv="${l.id}"></canvas><span>${esc(l.name)}</span><small>${owned ? 'Owned · use' : `${l.cost} cr`}</small></button>`; }).join('')}</div>`;
     if (tab === 'paint') body = `<p class="ax-label">Pattern</p><div class="ax-row ax-wrap">${D.PATTERNS.map(p => buyOrUse('patterns', p, p.id === L.pattern)).join('')}</div>
       <p class="ax-label">Body</p>${swatches('c0', L.c[0])}<p class="ax-label">Second colour</p>${swatches('c1', L.c[1])}<p class="ax-label">Accent and number</p>${swatches('c2', L.c[2])}`;
     if (tab === 'helmet') body = `<p class="ax-label">Design</p><div class="ax-row ax-wrap">${D.HELMETS.map(p => buyOrUse('helmets', p, p.id === L.helmet.d)).join('')}</div>
@@ -700,7 +705,10 @@
         panel.querySelectorAll('[data-liv]').forEach(cv => {
           const l = D.LIVERIES.find(x => x.id === cv.dataset.liv);
           const g = cv.getContext('2d');
-          g.drawImage(A.carRear({ ...L, pattern: l.pattern, c: l.c }, 0), 0, 0);
+          g.imageSmoothingQuality = 'high';
+          g.translate(104, 48);
+          g.rotate(Math.PI / 2);
+          g.drawImage(A.carTopHD({ ...L, pattern: l.pattern, c: l.c }, true), -46, -101, 92, 200);
         });
       },
     });
@@ -724,9 +732,9 @@
     screen('Settings', `
       <p class="ax-label">Camera</p><div class="ax-row">${[['chase', 'Chase'], ['cockpit', 'Cockpit'], ['top', 'Top-down']].map(([k, n]) => chip('cam', k, s.cam === k, n)).join('')}</div>
       <p class="ax-label">Driving help (never reduces your rewards)</p>
+      <p class="muted-note">Nothing steers for you. Brake before the corner, start wide, clip the inside, run wide on the way out: the line on the road shows how.</p>
       ${toggle('brakeHelp', 'Braking help', 'Brakes for you when you arrive too fast.')}
-      ${toggle('steerHelp', 'Steering help', 'Drifts you toward the racing line and away from the grass.')}
-      ${toggle('line', 'Racing line', 'Painted on the road once unlocked: three clean laps on a circuit.')}
+      ${toggle('line', 'Racing line', 'Painted on the road: red means brake now.')}
       ${toggle('careerLivery', 'My livery in Career', 'Off: your car wears your team\'s colours.')}
       <p class="ax-label">Touch controls</p><div class="ax-row ax-wrap">${[['buttons', 'Buttons'], ['auto', 'Auto throttle (steer only)'], ['joystick', 'Joystick (slide left half)']].map(([k, n]) => chip('touch', k, s.touch === k, n)).join('')}</div>
       <p class="ax-label">Keys</p><div class="ax-keys">${Object.keys(names).map(k => `<div><span>${names[k]}</span><b>${s.keys[k].map(keyName).join(' / ')}</b>${btn('bind', 'Change', 'secondary ax-small', k)}</div>`).join('')}</div>
@@ -759,7 +767,7 @@
     }
     const s = set();
     screen('Paused', `<div class="ax-row">${[['chase', 'Chase'], ['cockpit', 'Cockpit'], ['top', 'Top-down']].map(([k, n]) => chip('cam', k, s.cam === k, n)).join('')}</div>
-      <div class="ax-row">${chip('tog', 'brakeHelp', s.brakeHelp, 'Braking help')}${chip('tog', 'steerHelp', s.steerHelp, 'Steering help')}${chip('tog', 'line', s.line, 'Racing line')}</div>
+      <div class="ax-row">${chip('tog', 'brakeHelp', s.brakeHelp, 'Braking help')}${chip('tog', 'line', s.line, 'Racing line')}</div>
       <div class="ax-row">${btn('quit', R.solo() ? 'Leave session' : 'Retire')}</div>`, {
       cam: el => { s.cam = el.dataset.arg; S.commit(); R.setCam(s.cam); R.resume(); ui.hide(); R.pause(); },
       tog: el => { s[el.dataset.arg] = !s[el.dataset.arg]; S.commit(); R.resume(); ui.hide(); R.pause(); },

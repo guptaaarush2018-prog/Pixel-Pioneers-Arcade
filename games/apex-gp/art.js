@@ -37,6 +37,14 @@ const ApexArt = (() => {
       case 'checker': return v > 0.5 ? ((Math.floor(px / 2) + Math.floor(py / 2)) % 2 ? c2 : c3) : c1;
       case 'bolt': { const z = Math.abs(((v * 4) % 2) - 1) * 1.2 - 0.6; return Math.abs(u - z) < 0.2 ? c2 : c1; }
       case 'camo': { const h = hash(Math.floor(px / 3), Math.floor(py / 3)); return h < 0.5 ? c1 : h < 0.8 ? c2 : c3; }
+      case 'hoops': return Math.floor(v * 9) % 2 ? c2 : c1;
+      case 'diagonal': return u + v * 1.6 > 0.85 ? (u + v * 1.6 < 1.05 ? c3 : c2) : c1;
+      case 'arrow': { const t = v - Math.abs(u) * 0.3; return t < 0.3 ? c2 : t < 0.36 ? c3 : c1; }
+      case 'wave': return u > Math.sin(v * 11) * 0.35 + 0.15 ? c2 : u > Math.sin(v * 11) * 0.35 - 0.05 ? c3 : c1;
+      case 'dots': return (Math.floor(px) % 3 === 1 && Math.floor(py) % 3 === 1) ? c2 : (Math.floor(px) % 3 === 2 && Math.floor(py) % 6 === 4) ? c3 : c1;
+      case 'edge': return Math.abs(u) > 0.68 ? (Math.abs(u) > 0.86 ? c3 : c2) : c1;
+      case 'quarters': return (u < 0) === (v < 0.55) ? c1 : c2;
+      case 'speed': { const k = Math.abs(u) * 5; return v > 0.35 + (Math.floor(k) % 3) * 0.17 && Math.floor(k * 2) % 2 === 0 ? c2 : c1; }
       default: return c1;
     }
   }
@@ -214,77 +222,150 @@ const ApexArt = (() => {
     });
   }
 
-  // The cockpit: nose cone, front tyres, mirrors, halo pillar. 320x180, drawn once per livery.
+  // The cockpit: nose cone, front suspension, mirrors and halo. Laid out on a 320x180 grid and
+  // drawn at three times that, with smooth edges. Once per livery.
+  const bar = (c, x1, y1, x2, y2, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
   function cockpit(L) {
-    return cached(`c${key(L)}`, 320, 180, c => {
+    return cached(`k${key(L)}`, 960, 540, c => {
+      c.scale(3, 3);
+      // Suspension arms out to the front wheels.
+      for (const s of [-1, 1]) {
+        bar(c, 160 + s * 22, 146, 160 + s * 112, 137, 2.6, '#14151a');
+        bar(c, 160 + s * 32, 166, 160 + s * 112, 154, 3.4, '#1d1f25');
+        bar(c, 160 + s * 32, 165, 160 + s * 112, 153, 0.8, '#565c6a');
+      }
       // Nose cone, widening toward you.
-      for (let y = 112; y < 180; y++) {
-        const k = (y - 112) / 68, half = Math.round(5 + k * 58);
-        for (let x = 160 - half; x < 160 + half; x++) {
-          const u = (x - 160) / half, v = 0.05 + k * 0.4;
-          let col = paint(L, u, v, x >> 1, y >> 1);
-          if (Math.abs(u) > 0.88) col = shadeAny(col, -0.3);
-          else if (u < -0.4) col = shadeAny(col, 0.12);
-          c.fillStyle = col;
-          c.fillRect(x, y, 1, 1);
+      const nose = () => {
+        c.beginPath();
+        c.moveTo(154, 114); c.quadraticCurveTo(160, 108, 166, 114);
+        c.bezierCurveTo(174, 140, 196, 160, 228, 182);
+        c.lineTo(92, 182);
+        c.bezierCurveTo(124, 160, 146, 140, 154, 114);
+        c.closePath();
+      };
+      c.save();
+      nose(); c.clip();
+      for (let y = 108; y < 182; y += 0.67) {
+        const k = Math.max(0, (y - 112) / 68), half = 6 + k * k * 36 + k * 30;
+        for (let x = 92; x < 228; x += 0.67) {
+          c.fillStyle = paint(L, Math.max(-1, Math.min(1, (x - 160) / half)), 0.05 + k * 0.4, Math.floor(x / 2), Math.floor(y / 2));
+          c.fillRect(x, y, 0.8, 0.8);
         }
       }
-      if (L.num != null) { c.save(); c.translate(160 - (L.num > 9 ? 14 : 6), 150); c.scale(4, 4); number(c, L.num, 0, 0, L.c[2] === L.c[0] ? L.c[1] : L.c[2]); c.restore(); }
-      // Cockpit rim and sidepods at the bottom corners.
+      // Rounded in the light: dark flanks and a shine along the top.
+      const side = c.createLinearGradient(100, 0, 220, 0);
+      for (const [at, col] of [[0, 'rgba(0,0,0,0.55)'], [0.34, 'rgba(0,0,0,0.05)'], [0.42, 'rgba(255,255,255,0.22)'], [0.56, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.6)']]) side.addColorStop(at, col);
+      c.fillStyle = side; c.fillRect(90, 105, 140, 80);
+      c.restore();
+      c.strokeStyle = '#101115'; c.lineWidth = 1.2; nose(); c.stroke();
       for (const s of [-1, 1]) {
-        c.fillStyle = shadeAny(L.c[0], -0.2);
-        c.beginPath(); c.moveTo(160 + s * 100, 180); c.lineTo(160 + s * 160, 150); c.lineTo(160 + s * 160, 180); c.fill();
-        c.fillStyle = '#1d1f25';
-        c.fillRect(s < 0 ? 0 : 296, 150, 24, 4);
+        // Cockpit sides sweeping up at the corners.
+        const g = c.createLinearGradient(160 + s * 160, 146, 160 + s * 90, 180);
+        g.addColorStop(0, shadeAny(L.c[0], 0.12)); g.addColorStop(1, shadeAny(L.c[0], -0.45));
+        c.fillStyle = g;
+        c.beginPath(); c.moveTo(160 + s * 84, 182); c.quadraticCurveTo(160 + s * 118, 160, 160 + s * 161, 154); c.lineTo(160 + s * 161, 182); c.closePath(); c.fill();
+        bar(c, 160 + s * 88, 180, 160 + s * 160, 154, 2.2, '#14151a');
         // Mirror on a stalk.
-        c.fillStyle = '#1d1f25';
-        c.fillRect(s < 0 ? 64 : 236, 128, 20, 3);
-        c.fillStyle = shadeAny(L.c[0], 0.05);
-        c.fillRect(s < 0 ? 40 : 254, 118, 26, 14);
-        c.fillStyle = '#5a6a80';
-        c.fillRect(s < 0 ? 42 : 256, 120, 22, 10);
+        bar(c, 160 + s * 107, 132, 160 + s * 132, 154, 2.6, '#1d1f25');
+        const mx = s < 0 ? 40 : 254;
+        rr(c, mx, 117, 26, 16, 5, shadeAny(L.c[0], -0.05));
+        rr(c, mx + 2, 119, 22, 11, 3.5, '#43536b');
+        rr(c, mx + 3, 120, 20, 4, 2, 'rgba(190,215,255,0.3)');
       }
-      // Halo pillar up the middle.
-      c.fillStyle = '#25272e';
-      c.beginPath(); c.moveTo(156, 180); c.lineTo(158, 0); c.lineTo(162, 0); c.lineTo(164, 180); c.fill();
-      c.fillStyle = '#3a3f4a';
-      c.fillRect(158, 0, 1, 180);
-      c.fillStyle = '#25272e';
-      c.fillRect(40, 0, 240, 6);
-      c.fillStyle = '#3a3f4a';
-      c.fillRect(40, 5, 240, 1);
+      // Halo: a slim post and the hoop overhead.
+      c.fillStyle = '#1d1f25';
+      c.beginPath(); c.moveTo(157, 182); c.lineTo(158.8, 6); c.lineTo(161.2, 6); c.lineTo(163, 182); c.fill();
+      bar(c, 159.3, 8, 158, 170, 0.7, '#565c6a');
+      c.strokeStyle = '#1d1f25'; c.lineWidth = 7;
+      c.beginPath(); c.moveTo(34, -6); c.quadraticCurveTo(92, 8, 160, 9); c.quadraticCurveTo(228, 8, 286, -6); c.stroke();
+      c.strokeStyle = '#4a505e'; c.lineWidth = 0.9;
+      c.beginPath(); c.moveTo(40, -2); c.quadraticCurveTo(96, 10, 160, 11); c.quadraticCurveTo(224, 10, 280, -2); c.stroke();
     });
   }
   // Front tyre seen from the cockpit, with tread that rolls. phase 0..1.
   function cockpitTyre(c, x, y, w, h, phase, stripe) {
-    c.fillStyle = '#15161a';
-    c.fillRect(x, y, w, h);
-    c.fillStyle = '#24262c';
-    for (let i = 0; i < 6; i++) {
-      const ty = y + ((i / 6 + phase) % 1) * h;
-      c.fillRect(x + 3, Math.floor(ty), w - 6, 2);
+    c.save();
+    c.beginPath(); c.roundRect(x, y, w, h + 12, 13); c.clip();
+    const g = c.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, '#08090b'); g.addColorStop(0.45, '#2b2d34'); g.addColorStop(1, '#0b0c0f');
+    c.fillStyle = g;
+    c.fillRect(x, y, w, h + 12);
+    c.strokeStyle = 'rgba(255,255,255,0.07)'; c.lineWidth = 1;
+    for (let i = 0; i < 9; i++) {
+      // Grooves bunch up toward the top, where the tyre curves away.
+      const t = (i / 9 + phase) % 1, ty = y + Math.sin(t * Math.PI / 2) * h;
+      c.beginPath(); c.moveTo(x, ty + 3); c.quadraticCurveTo(x + w / 2, ty - 2, x + w, ty + 3); c.stroke();
     }
-    if (stripe) { c.fillStyle = stripe; c.fillRect(x < 160 ? x + w - 3 : x + 1, y, 2, h); }
+    if (stripe) { c.fillStyle = stripe; c.fillRect(x < 160 ? x + w - 5 : x + 2, y, 3, h + 12); }
+    c.restore();
   }
   function wheel(L, gear, kmh, drs) {
-    const cv = canvas(84, 40), c = cv.getContext('2d');
-    c.fillStyle = '#1d1f25';
-    c.fillRect(6, 8, 72, 28);
-    c.fillRect(0, 12, 10, 24); c.fillRect(74, 12, 10, 24);
-    c.fillStyle = shadeAny(L.c[0], -0.1);
-    c.fillRect(0, 14, 4, 20); c.fillRect(80, 14, 4, 20);
-    c.fillStyle = '#0b2a12';
-    c.fillRect(22, 12, 40, 16);
+    const cv = canvas(336, 160), c = cv.getContext('2d');
+    c.scale(4, 4);
+    // Grips, then the body between them.
+    rr(c, 0, 9, 14, 30, 6, '#17181d'); rr(c, 70, 9, 14, 30, 6, '#17181d');
+    rr(c, 2, 14, 5, 20, 2.5, shadeAny(L.c[0], -0.1)); rr(c, 77, 14, 5, 20, 2.5, shadeAny(L.c[0], -0.1));
+    rr(c, 8, 4, 68, 33, 8, '#24262d');
+    rr(c, 10, 5, 64, 2, 1, 'rgba(255,255,255,0.12)');
+    rr(c, 22, 11, 40, 18, 2.5, '#06140b');
     c.fillStyle = '#3ddc84';
-    c.font = 'bold 10px monospace';
     c.textAlign = 'center';
-    c.fillText(`${gear}`, 30, 24);
-    c.fillText(`${kmh}`, 50, 24);
-    // Shift lights.
-    for (let i = 0; i < 8; i++) { c.fillStyle = i < 3 ? '#3ddc84' : i < 6 ? '#ff3a3a' : '#4fa0ff'; c.fillRect(14 + i * 7, 3, 5, 3); }
-    c.fillStyle = drs ? '#3ddc84' : '#2a2c33';
-    c.fillRect(12, 30, 10, 4);
+    c.font = 'bold 13px monospace'; c.fillText(`${gear}`, 30, 25);
+    c.font = 'bold 9px monospace'; c.fillText(`${kmh}`, 50, 23);
+    c.font = '4px monospace'; c.fillStyle = '#5a9a74'; c.fillText('KM/H', 50, 27.5);
+    for (let i = 0; i < 9; i++) { c.fillStyle = i < 3 ? '#3ddc84' : i < 6 ? '#ff3a3a' : '#4fa0ff'; c.beginPath(); c.arc(26 + i * 4, 8.6, 1.2, 0, TAU); c.fill(); }
+    for (const [x, y, col] of [[15, 15, '#ffc53d'], [15, 24, '#4fa0ff'], [69, 15, '#ff5d5d'], [69, 24, '#f4f4f4']]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 2.4, 0, TAU); c.fill(); }
+    rr(c, 13, 30, 9, 4, 1.5, drs ? '#3ddc84' : '#3a3d46');
     return cv;
+  }
+
+  // The car from above for the top-down camera: ten times the pixel car's size, with round
+  // edges and the livery's pattern.
+  function carTopHD(L, side) {
+    return cached(`T${side ? 's' : ''}${key(L)}`, 120, 260, c => {
+      const stripe = L.stripe || '#e8e8e8';
+      // Suspension, then tyres.
+      for (const [y, half] of [[54, 46], [70, 46], [184, 46], [204, 46]]) bar(c, 60 - half, y, 60 + half, y, 4, '#1d1f25');
+      for (const [x, y, w, h] of [[2, 36, 24, 52], [94, 36, 24, 52], [0, 166, 28, 62], [92, 166, 28, 62]]) {
+        rr(c, x, y, w, h, 9, '#141519');
+        rr(c, x + 3, y + 4, w - 6, h - 8, 6, '#23252b');
+        rr(c, x < 60 ? x + 2 : x + w - 5, y + 8, 3, h - 16, 1.5, stripe);
+      }
+      const body = () => {
+        c.beginPath();
+        c.moveTo(56, 6); c.quadraticCurveTo(60, 2, 64, 6);
+        c.lineTo(70, 70); c.bezierCurveTo(74, 96, 94, 100, 94, 128); c.lineTo(90, 170);
+        c.quadraticCurveTo(82, 196, 72, 226); c.lineTo(48, 226); c.quadraticCurveTo(38, 196, 30, 170);
+        c.lineTo(26, 128); c.bezierCurveTo(26, 100, 46, 96, 50, 70);
+        c.closePath();
+      };
+      c.save(); body(); c.clip();
+      for (let y = 0; y < 230; y += 3) for (let x = 24; x < 96; x += 3) {
+        c.fillStyle = paint(L, (x - 60) / 36, y / 260, Math.floor(x / 10), Math.floor(y / 10));
+        c.fillRect(x, y, 3.4, 3.4);
+      }
+      const g = c.createLinearGradient(24, 0, 96, 0);
+      for (const [at, col] of [[0, 'rgba(0,0,0,0.45)'], [0.3, 'rgba(0,0,0,0)'], [0.45, 'rgba(255,255,255,0.2)'], [0.7, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.45)']]) g.addColorStop(at, col);
+      c.fillStyle = g; c.fillRect(24, 0, 72, 230);
+      c.restore();
+      c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 2; body(); c.stroke();
+      // Wings and their endplates.
+      rr(c, 10, 8, 100, 16, 5, L.c[1] || L.c[0]); rr(c, 14, 11, 92, 4, 2, L.c[0]);
+      rr(c, 18, 230, 84, 22, 5, L.c[1] || L.c[0]); rr(c, 18, 240, 84, 5, 2, '#14151a');
+      for (const [x, y, h] of [[8, 4, 26], [106, 4, 26], [14, 224, 32], [100, 224, 32]]) rr(c, x, y, 6, h, 2, L.c[2] || L.c[0]);
+      // Cockpit, helmet, halo.
+      rr(c, 47, 104, 26, 44, 12, '#14151a');
+      const helm = L.helmet || { c: ['#f4f4f4', '#e03a3a'] };
+      c.fillStyle = helm.c[0]; c.beginPath(); c.arc(60, 128, 10, 0, TAU); c.fill();
+      c.fillStyle = helm.c[1]; c.fillRect(57, 119, 6, 18);
+      c.strokeStyle = '#3a3f4a'; c.lineWidth = 4; c.beginPath(); c.arc(60, 126, 14, Math.PI, TAU); c.stroke();
+      bar(c, 60, 112, 60, 100, 4, '#3a3f4a');
+      if (L.num != null) {
+        // Side on, the number is turned so it reads once the picture is rotated.
+        c.save(); c.translate(60, 170); if (side) c.rotate(-Math.PI / 2); c.scale(5, 5);
+        number(c, L.num, L.num > 9 ? -3.5 : -1.5, -2.5, L.c[2] === L.c[0] ? L.c[1] : L.c[2]); c.restore();
+      }
+    });
   }
 
   // ---------- Scenery ----------
@@ -438,76 +519,112 @@ const ApexArt = (() => {
   // ---------- Backgrounds ----------
 
   const NIGHT = { sky: ['#060a1e', '#1a1f48'] };
-  // Sky plus two parallax layers, each 2W wide so they wrap as the road bends. night: darker
-  // colours, stars, a moon, and lit windows in the skyline.
+  // Sky plus two parallax layers, each twice as wide as the screen so they wrap as the road
+  // bends; every ridge repeats once per screen width, so there is no seam. Drawn at K times
+  // the screen grid. night: darker colours, stars, a moon, and lit windows in the skyline.
   function backgrounds(theme, W, H, night) {
-    const sky = canvas(W, H), s = sky.getContext('2d');
+    const K = 2;
+    const paper = w => { const cv = canvas(w * K, H * K), c = cv.getContext('2d'); c.scale(K, K); return [cv, c]; };
+    const [sky, s] = paper(W);
     const top = night ? NIGHT.sky : theme.sky;
     const g = s.createLinearGradient(0, 0, 0, H * 0.55);
     g.addColorStop(0, top[0]);
+    g.addColorStop(0.55, night ? mix(top[0], top[1], 0.5) : mix(theme.sky[0], theme.sky[1], 0.45));
     g.addColorStop(1, top[1]);
     s.fillStyle = g;
     s.fillRect(0, 0, W, H);
+    const disc = (c, x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); };
+    const glow = (x, y, r, col) => {
+      const gr = s.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      s.fillStyle = gr; s.fillRect(x - r, y - r, r * 2, r * 2);
+    };
     if (night) {
-      for (let i = 0; i < 140; i++) {
-        s.fillStyle = `rgba(255,255,255,${0.3 + (i % 5) * 0.12})`;
-        s.fillRect(Math.round((i * 97.3) % W / 3) * 3, Math.round((i * 41.7) % (H * 0.45) / 3) * 3, 3, 3);
-      }
-      s.fillStyle = '#f4f0d8';
-      s.beginPath(); s.arc(W * 0.78, H * 0.14, 22, 0, TAU); s.fill();
-      s.fillStyle = top[0];
-      s.beginPath(); s.arc(W * 0.78 + 9, H * 0.13, 19, 0, TAU); s.fill();
+      for (let i = 0; i < 260; i++) disc(s, hash(i, 1) * W, hash(i, 2) * H * 0.46, 0.5 + (hash(i, 3) > 0.93 ? 0.9 : hash(i, 4) * 0.5), `rgba(255,255,255,${0.25 + hash(i, 5) * 0.7})`);
+      glow(W * 0.78, H * 0.14, 90, 'rgba(200,210,255,0.28)');
+      disc(s, W * 0.78, H * 0.14, 22, '#f4f0d8');
+      disc(s, W * 0.78 - 6, H * 0.14 - 4, 4, 'rgba(160,160,140,0.35)');
+      disc(s, W * 0.78 + 7, H * 0.14 + 6, 6, 'rgba(160,160,140,0.3)');
     } else if (theme.sun) {
-      s.fillStyle = theme.sun;
-      s.beginPath(); s.arc(W * 0.7, H * 0.18, 26, 0, TAU); s.fill();
-      s.fillStyle = 'rgba(255,255,255,0.75)';
-      for (let i = 0; i < 6; i++) {
-        const x = (i * 211) % W, y = 40 + (i * 37) % 90;
-        for (const [dx, w, h] of [[0, 60, 15], [15, 45, 27], [-12, 30, 21]]) s.fillRect(x + dx, y - h + 12, w, h);
+      glow(W * 0.7, H * 0.18, 150, 'rgba(255,245,200,0.55)');
+      disc(s, W * 0.7, H * 0.18, 26, theme.sun);
+      // Clouds: soft heaps of round puffs, shaded underneath.
+      for (let i = 0; i < 7; i++) {
+        const x = (i * 151 + hash(i, 7) * 80) % W, y = 46 + hash(i, 8) * 100, size = 0.6 + hash(i, 9) * 0.8;
+        for (const [dy, col] of [[4, 'rgba(120,140,190,0.16)'], [0, 'rgba(255,255,255,0.62)']]) {
+          s.fillStyle = col;
+          s.beginPath();
+          for (const [dx, oy, r] of [[-34, 6, 13], [-16, -2, 19], [6, -8, 23], [28, 0, 17], [44, 7, 11], [4, 7, 17]]) {
+            s.moveTo(x + dx * size + r * size, y + (oy + dy) * size);
+            s.arc(x + dx * size, y + (oy + dy) * size, r * size, 0, TAU);
+          }
+          s.fill();
+        }
       }
     }
     const dim = col => (night ? mix(col, '#0a0e24', 0.62) : col);
-    const layer = fn => { const cv = canvas(W * 2, H); fn(cv.getContext('2d'), W * 2); return cv; };
     const horizon = H * 0.52;
+    const wave = (x, k, p) => Math.sin(TAU * k * x / W + p);
+    const layer = fn => { const [cv, c] = paper(W * 2); fn(c, W * 2); return cv; };
+    const ridge = (c, w, yOf, fill) => {
+      c.fillStyle = fill;
+      c.beginPath(); c.moveTo(0, horizon + 8);
+      for (let x = 0; x <= w; x += 3) c.lineTo(x, yOf(x));
+      c.lineTo(w, horizon + 8); c.closePath(); c.fill();
+    };
+    const shaded = (c, col, from) => {
+      const gr = c.createLinearGradient(0, from, 0, horizon);
+      gr.addColorStop(0, col); gr.addColorStop(1, night ? mix(theme.far, '#0a0e24', 0.45) : mix(theme.far, theme.fog, 0.6));
+      return gr;
+    };
     const far = layer((c, w) => {
-      c.fillStyle = dim(theme.far);
-      c.beginPath(); c.moveTo(0, horizon);
-      for (let x = 0; x <= w; x += 30) c.lineTo(x, Math.round((horizon - 60 - Math.abs(Math.sin(x * 0.006) * 90) - Math.sin(x * 0.021) * 25) / 6) * 6);
-      c.lineTo(w, horizon); c.closePath(); c.fill();
+      const back = x => horizon - 96 - Math.abs(wave(x, 2, 0.6)) * 62 - wave(x, 7, 2) * 14 - wave(x, 19, 1) * 5;
+      const front = x => horizon - 46 - Math.abs(wave(x, 3, 2.1)) * 54 - wave(x, 11, 0.3) * 11 - wave(x, 29, 2) * 3;
+      ridge(c, w, back, shaded(c, dim(mix(theme.far, theme.sky[1], 0.45)), horizon - 160));
       if (theme.snowcaps) {
-        c.fillStyle = night ? '#8a94b0' : '#f4f8fc';
-        for (let x = 0; x <= w; x += 30) {
-          const y = horizon - 60 - Math.abs(Math.sin(x * 0.006) * 90) - Math.sin(x * 0.021) * 25;
-          if (y < horizon - 110) c.fillRect(x - 12, y, 24, 14);
-        }
+        c.save(); c.beginPath();
+        for (let x = 0; x <= w; x += 3) c.lineTo(x, back(x));
+        for (let x = w; x >= 0; x -= 3) c.lineTo(x, Math.max(back(x), horizon - 138 + wave(x, 23, 0) * 9));
+        c.fillStyle = night ? '#8a94b0' : '#f4f8fc'; c.fill(); c.restore();
       }
+      ridge(c, w, front, shaded(c, dim(theme.far), horizon - 110));
     });
     const mid = layer((c, w) => {
-      if (theme.skyline || night) {
-        for (let x = 0; x < w; x += 45) {
-          const bh = Math.round((40 + Math.abs(Math.sin(x * 0.37)) * (theme.skyline ? 120 : 50)) / 6) * 6;
-          c.fillStyle = dim(theme.skyline ? theme.mid : mix(theme.mid, '#3a3f4a', 0.4));
-          c.fillRect(x, horizon - bh, 42, bh);
-          if (theme.skyline) for (let y = horizon - bh + 6; y < horizon - 6; y += 12) for (let wx = x + 6; wx < x + 36; wx += 12) {
-            c.fillStyle = night ? (Math.sin(wx * 3.7 + y * 1.3) > 0.2 ? '#ffd86b' : 'rgba(255,255,255,0.05)') : 'rgba(255,255,255,0.25)';
-            c.fillRect(wx, y, 6, 6);
+      if (theme.skyline) {
+        for (let row = 0; row < 2; row++) for (let i = 0; i < w / 40; i++) {
+          const j = i % (W / 40), x = i * 40 + row * 18;
+          const bh = 34 + hash(j, row) * (row ? 78 : 128);
+          const col = dim(row ? theme.mid : mix(theme.mid, theme.sky[1], 0.35));
+          c.fillStyle = col; c.fillRect(x, horizon - bh, 34, bh + 8);
+          if (hash(j, row + 5) > 0.6) c.fillRect(x + 15, horizon - bh - 16, 3, 16);
+          c.fillStyle = 'rgba(0,0,0,0.18)'; c.fillRect(x + 26, horizon - bh, 8, bh + 8);
+          for (let y = horizon - bh + 6; y < horizon - 6; y += 9) for (let wx = x + 4; wx < x + 28; wx += 7) {
+            const lit = hash(wx % W, y) > 0.55;
+            c.fillStyle = night ? (lit ? '#ffd86b' : 'rgba(255,255,255,0.05)') : `rgba(255,255,255,${lit ? 0.3 : 0.12})`;
+            c.fillRect(wx, y, 4, 5);
           }
         }
       } else {
-        c.fillStyle = dim(theme.mid);
-        c.beginPath(); c.moveTo(0, horizon);
-        for (let x = 0; x <= w; x += 24) c.lineTo(x, Math.round((horizon - 18 - Math.abs(Math.sin(x * 0.011 + 1)) * 40) / 6) * 6);
-        c.lineTo(w, horizon); c.closePath(); c.fill();
+        const hill = x => horizon - 24 - Math.abs(wave(x, 4, 1)) * 34 - wave(x, 13, 2) * 6;
+        ridge(c, w, hill, dim(theme.mid));
+        // A treeline or boulders along the crest, by what grows here.
+        const conifer = theme.sprites.some(k => /pine/.test(k)), leafy = theme.sprites.some(k => /oak|palm|blossom|autumn/.test(k));
+        if (conifer || leafy) for (let x = 0; x < w; x += 7) {
+          const j = x % W, y = hill(x) + 3 + hash(j, 2) * 9, h = 8 + hash(j, 3) * 11;
+          c.fillStyle = dim(shadeAny(theme.mid, hash(j, 4) * 0.22 - 0.16));
+          if (conifer) { c.beginPath(); c.moveTo(x, y - h); c.lineTo(x + 5, y + 2); c.lineTo(x - 5, y + 2); c.fill(); }
+          else disc(c, x, y - h * 0.3, h * 0.45, c.fillStyle);
+        }
       }
       if (theme.sea) {
         c.fillStyle = dim(theme.sea);
-        c.fillRect(0, horizon - 9, w, 15);
+        c.fillRect(0, horizon - 9, w, 17);
         c.fillStyle = night ? 'rgba(255,230,160,0.25)' : 'rgba(255,255,255,0.45)';
-        for (let x = 0; x < w; x += 27) c.fillRect(x, horizon - 4 + (x % 2) * 3, 12, 3);
+        for (let x = 0; x < w; x += 16) c.fillRect(x, horizon - 6 + hash(x % W, 6) * 9, 3 + hash(x % W, 7) * 9, 1.5);
       }
     });
     return { sky, far, mid, horizon };
   }
 
-  return { carRear, carChase, carFront, carGrid, carTop, helmet, cockpit, cockpitTyre, wheel, sprite, backgrounds, teamLivery, shade, mix, paint, number };
+  return { carRear, carChase, carFront, carGrid, carTop, carTopHD, helmet, cockpit, cockpitTyre, wheel, sprite, backgrounds, teamLivery, shade, mix, paint, number };
 })();

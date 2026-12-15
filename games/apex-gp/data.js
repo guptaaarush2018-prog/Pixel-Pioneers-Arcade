@@ -21,6 +21,12 @@ const ApexData = (() => {
     expo: { sky: ['#5ac0f0', '#d8f0fa'], fog: '#d8ecf4', grass: ['#5ab07a', '#54a873'], road: ['#4e5260', '#4a4e5c'], rumble: ['#a46bff', '#f4f4f4'], lane: '#f4f4f4', far: '#88b0c8', mid: '#4a6a8a', sprites: ['building', 'billboard', 'lamp', 'flag'], sun: '#ffffff', skyline: true, off: '#c8ccd4' },
     river: { sky: ['#6ab0e8', '#d0ecf8'], fog: '#cce4ec', grass: ['#4aa050', '#45984b'], road: ['#646870', '#60646c'], rumble: ['#e03a3a', '#f4f4f4'], lane: '#f4f4f4', far: '#80a0b0', mid: '#3a7a4a', sea: '#3a90b8', sprites: ['oak', 'oak', 'billboard', 'pine'], sun: '#ffffff', off: '#d8c890' },
     oasis: { sky: ['#f0a860', '#fff0c0'], fog: '#ffe8b0', grass: ['#d8b870', '#d0b068'], road: ['#78706a', '#746c66'], rumble: ['#3ddc84', '#f4f4f4'], lane: '#f4f4f4', far: '#c89a68', mid: '#4a9a5a', sea: '#3ab0c0', sprites: ['palm', 'palm', 'billboard', 'tent'], sun: '#fff0b0', off: '#e8d098' },
+    volcanic: { sky: ['#3a2438', '#e8704a'], fog: '#b86a58', grass: ['#3c3436', '#383032'], road: ['#55525a', '#514e56'], rumble: ['#ff6a2a', '#f4f4f4'], lane: '#f4f4f4', far: '#6a3a46', mid: '#2e2228', sea: '#e8581a', sprites: ['rock', 'rock', 'billboard', 'flag'], sun: '#ffd0a0', off: '#6a5a54' },
+    jungle: { sky: ['#5ab8c8', '#d8f4e0'], fog: '#b8e0cc', grass: ['#2f8a3e', '#2b8038'], road: ['#5c6064', '#585c60'], rumble: ['#ffc53d', '#1b1d22'], lane: '#f4f4f4', far: '#5a9a8a', mid: '#1f6a34', sprites: ['palm', 'oak', 'palm', 'billboard'], sun: '#fffbd8', off: '#a89868' },
+    saltflat: { sky: ['#4a90e0', '#e8f2ff'], fog: '#eef2f6', grass: ['#e8e4da', '#e0dcd0'], road: ['#54565e', '#505259'], rumble: ['#2f6fd6', '#e03a3a'], lane: '#f4f4f4', far: '#a8b8d0', mid: '#c8c0b0', sprites: ['flag', 'billboard', 'tent', 'rock'], sun: '#ffffff', off: '#f0ece0' },
+    heath: { sky: ['#8a9ac0', '#e0dce8'], fog: '#d4d0dc', grass: ['#7a7a4a', '#747444'], road: ['#5e5c64', '#5a5860'], rumble: ['#e03a3a', '#f4f4f4'], lane: '#f4f4f4', far: '#8a7a9a', mid: '#6a4a6a', sprites: ['rock', 'pine', 'billboard', 'flag'], sun: '#f4f0ff', off: '#a89a80' },
+    polar: { sky: ['#1a2a5a', '#6ac0b0'], fog: '#8ab0c0', grass: ['#c8d8e8', '#c0d0e2'], road: ['#484c58', '#444854'], rumble: ['#2ec4b6', '#f4f4f4'], lane: '#f4f4f4', far: '#7a90b8', mid: '#4a5a80', sprites: ['snowpine', 'snowpine', 'lamp', 'billboard'], sun: '#d8fff0', snowcaps: true, off: '#b0c0d0' },
+    metro: { sky: ['#2a2458', '#ff8a9a'], fog: '#a87aa0', grass: ['#4a4a5a', '#464656'], road: ['#3e404a', '#3a3c46'], rumble: ['#ff2a8a', '#2ee8ff'], lane: '#f4f4f4', far: '#5a4a80', mid: '#2a2448', sprites: ['tower', 'lamp', 'billboard', 'building'], sun: '#ffd0e0', skyline: true, off: '#5a586a' },
   };
 
   // ---------- Circuits ----------
@@ -74,6 +80,25 @@ const ApexData = (() => {
     C('riverbend', 'Riverbend', 'River valley', 'river', 'flow', 'day', 6, 1800, 293, { gravel: true }),
     C('opal', 'Opal Dunes', 'Desert', 'desert', 'flow', 'night', 6, 1850, 307),
     C('mirage', 'Mirage Springs', 'Oasis', 'oasis', 'fast', 'storm', 6, 1950, 311),
+    // Extra venues, spread across the seasons.
+    C('cinder', 'Cinder Crater', 'Volcano', 'volcanic', 'hilly', 'dusk', 1, 1700, 313, { gravel: true }),
+    C('whitepan', 'Whitepan Flats', 'Salt lake', 'saltflat', 'fast', 'day', 1, 2050, 317),
+    C('emerald', 'Emerald Run', 'Rainforest', 'jungle', 'flow', 'day', 2, 1750, 331, { gravel: true }),
+    C('heatherdown', 'Heatherdown', 'Moorland', 'heath', 'flow', 'day', 2, 1650, 337),
+    C('electric', 'Electric Mile', 'Neon district', 'metro', 'street', 'night', 2, 1550, 347),
+    C('aurora', 'Aurora Ring', 'Polar station', 'polar', 'flow', 'night', 3, 1800, 349),
+    C('basalt', 'Basalt Switchback', 'Volcano', 'volcanic', 'hilly', 'day', 3, 1850, 353, { gravel: true }),
+    C('monsoon', 'Monsoon Park', 'Rainforest', 'jungle', 'flow', 'storm', 3, 1800, 359),
+    C('mirror', 'Mirror Lake Speedway', 'Salt lake', 'saltflat', 'bowl', 'day', 3, 1600, 367),
+    C('paperlane', 'Paper Lantern Streets', 'Old town', 'blossom', 'street', 'dusk', 4, 1500, 373, { tunnel: [0.5, 0.56] }),
+    C('grouse', 'Grouse Fell', 'Moorland', 'heath', 'hilly', 'rain', 4, 1850, 379, { gravel: true }),
+    C('skyline', 'Skyline Sprint', 'Neon district', 'metro', 'street', 'dusk', 4, 1650, 383),
+    C('icebreaker', 'Icebreaker', 'Polar station', 'polar', 'fast', 'night', 5, 1950, 389),
+    C('vinegrove', 'Vinegrove', 'Wine country', 'autumn', 'flow', 'day', 5, 1800, 397, { gravel: true }),
+    C('tidewater', 'Tidewater Loop', 'Islands', 'coast', 'eight', 'day', 5, 1850, 401),
+    C('obsidian', 'Obsidian Coast', 'Volcano', 'volcanic', 'fast', 'night', 6, 2000, 409),
+    C('canopy', 'Canopy Climb', 'Rainforest', 'jungle', 'hilly', 'rain', 6, 1900, 419, { dirt: [0.4, 0.52] }),
+    C('grandcentral', 'Grand Central', 'Metropolis', 'metro', 'street', 'day', 6, 1700, 421, { tunnel: [0.24, 0.3] }),
   ];
   const COND_NAMES = { day: 'Day', night: 'Night', rain: 'Rain', storm: 'Rain arrives', dusk: 'Day into night' };
 
@@ -130,11 +155,11 @@ const ApexData = (() => {
   const CR_RACE = [120, 95, 80, 65, 55, 48, 42, 36, 30, 26, 22, 20];
 
   const LEVELS = [
-    { name: 'Rookie', pace: 0.88, mult: 1, ai: 0 },
-    { name: 'Amateur', pace: 0.94, mult: 1.5, ai: 1 },
-    { name: 'Pro', pace: 0.985, mult: 2.2, ai: 2 },
-    { name: 'Elite', pace: 1.025, mult: 3, ai: 3 },
-    { name: 'Legend', pace: 1.06, mult: 4, ai: 4 },
+    { name: 'Rookie', pace: 0.9, mult: 1, ai: 0 },
+    { name: 'Amateur', pace: 0.97, mult: 1.5, ai: 1 },
+    { name: 'Pro', pace: 1.02, mult: 2.2, ai: 2 },
+    { name: 'Elite', pace: 1.055, mult: 3, ai: 3 },
+    { name: 'Legend', pace: 1.085, mult: 4, ai: 4 },
   ];
 
   // Sponsors: one deal per season. goal(r) gets a race result; pay is credits per race met.
@@ -167,6 +192,14 @@ const ApexData = (() => {
     { id: 'checker', name: 'Chequers', cost: 450 },
     { id: 'bolt', name: 'Lightning', cost: 500 },
     { id: 'camo', name: 'Pixel camo', cost: 600 },
+    { id: 'hoops', name: 'Hoops', cost: 300 },
+    { id: 'diagonal', name: 'Diagonal', cost: 300 },
+    { id: 'arrow', name: 'Arrow', cost: 400 },
+    { id: 'wave', name: 'Wave', cost: 450 },
+    { id: 'dots', name: 'Polka', cost: 450 },
+    { id: 'edge', name: 'Outline', cost: 350 },
+    { id: 'quarters', name: 'Quarters', cost: 350 },
+    { id: 'speed', name: 'Speed lines', cost: 550 },
   ];
   const HELMETS = [
     { id: 'plain', name: 'Plain', cost: 0 },
@@ -203,6 +236,25 @@ const ApexData = (() => {
     { id: 'storm', name: 'Stormbolt', pattern: 'bolt', c: ['#3a3f4a', '#ffe66b', '#f4f4f4'], cost: 600 },
     { id: 'flagday', name: 'Flag Day', pattern: 'checker', c: ['#f4f4f4', '#1b1d22', '#e03a3a'], cost: 550 },
     { id: 'sunrise', name: 'Sunrise', pattern: 'halves', c: ['#ff8a3d', '#ffe66b', '#1b1d22'], cost: 300 },
+    { id: 'racingred', name: 'Racing Red', pattern: 'stripe', c: ['#e03a3a', '#f4f4f4', '#1b1d22'], cost: 250 },
+    { id: 'british', name: 'Hedgerow', pattern: 'twin', c: ['#14553a', '#ffc53d', '#f4f4f4'], cost: 300 },
+    { id: 'silver', name: 'Silver Arrow', pattern: 'arrow', c: ['#c8ced8', '#1b1d22', '#2ec4b6'], cost: 450 },
+    { id: 'papaya', name: 'Papaya', pattern: 'diagonal', c: ['#ff8a3d', '#2f6fd6', '#1b1d22'], cost: 400 },
+    { id: 'stealth', name: 'Stealth', pattern: 'edge', c: ['#1b1d22', '#3a3f4a', '#e03a3a'], cost: 450 },
+    { id: 'ocean', name: 'Ocean Swell', pattern: 'wave', c: ['#1a2f6a', '#4fd1ff', '#f4f4f4'], cost: 500 },
+    { id: 'hornet', name: 'Hornet', pattern: 'hoops', c: ['#ffe66b', '#1b1d22', '#1b1d22'], cost: 350 },
+    { id: 'candy', name: 'Candy Dots', pattern: 'dots', c: ['#f4f4f4', '#ff6fb5', '#4fd1ff'], cost: 450 },
+    { id: 'jester', name: 'Jester', pattern: 'quarters', c: ['#7a4ad6', '#3ddc84', '#f4f4f4'], cost: 400 },
+    { id: 'comet', name: 'Comet', pattern: 'speed', c: ['#1b1d22', '#4fd1ff', '#f4f4f4'], cost: 650 },
+    { id: 'lava', name: 'Lava Flow', pattern: 'wave', c: ['#1b1d22', '#ff6a3d', '#ffc53d'], cost: 550 },
+    { id: 'frost', name: 'Frostbite', pattern: 'fade', c: ['#f4f4f4', '#4fd1ff', '#1a2f6a'], cost: 450 },
+    { id: 'blackgold', name: 'Black & Gold', pattern: 'pinstripe', c: ['#1b1d22', '#ffc53d', '#f4f4f4'], cost: 500 },
+    { id: 'emeraldliv', name: 'Emerald Edge', pattern: 'edge', c: ['#3ddc84', '#1b1d22', '#f4f4f4'], cost: 400 },
+    { id: 'ultraviolet', name: 'Ultraviolet', pattern: 'speed', c: ['#7a4ad6', '#ff6fb5', '#f4f4f4'], cost: 600 },
+    { id: 'harlequin', name: 'Harlequin', pattern: 'quarters', c: ['#e03a3a', '#f4f4f4', '#1b1d22'], cost: 350 },
+    { id: 'tiger', name: 'Tiger', pattern: 'bolt', c: ['#ff8a3d', '#1b1d22', '#f4f4f4'], cost: 600 },
+    { id: 'glacierliv', name: 'Glacier', pattern: 'arrow', c: ['#d8f0fa', '#2f6fd6', '#1a2f6a'], cost: 450 },
+    { id: 'sunsetliv', name: 'Boulevard', pattern: 'diagonal', c: ['#b0306a', '#ffc53d', '#1b1d22'], cost: 400 },
   ];
   const NUMBER_COST = 100;   // changing your race number
 
@@ -245,8 +297,8 @@ const ApexData = (() => {
     T('circuits-all', 'Circuits', 'Seen it all', 'Race on every circuit.', setSize('circuitsRaced', CIRCUITS.length)),
     T('wins-10c', 'Circuits', 'Collector', 'Win on 10 different circuits.', setSize('circuitsWon', 10)),
     T('wins-allc', 'Circuits', 'Conqueror', 'Win on every circuit.', setSize('circuitsWon', CIRCUITS.length)),
-    T('lines-5', 'Circuits', 'Know the way', 'Unlock 5 racing lines.', setSize('lines', 5)),
-    T('lines-20', 'Circuits', 'Map in your head', 'Unlock 20 racing lines.', setSize('lines', 20)),
+    T('lines-5', 'Circuits', 'Know the way', 'Learn 5 circuits (three clean laps each).', setSize('lines', 5)),
+    T('lines-20', 'Circuits', 'Map in your head', 'Learn 20 circuits.', setSize('lines', 20)),
     T('clean-50', 'Circuits', 'Clean and tidy', 'Drive 50 clean laps.', atLeast('cleanLaps', 50)),
     T('laps-500', 'Circuits', 'Mileage', 'Complete 500 laps.', atLeast('laps', 500)),
     T('trial-10', 'Circuits', 'Ghost hunter', 'Set time trial records on 10 circuits.', setSize('records', 10)),

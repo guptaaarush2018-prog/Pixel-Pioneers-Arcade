@@ -76,26 +76,55 @@ const ApexGL = (() => {
     pts.forEach((p, i) => out.push(p[0], p[1], p[2], col[0], col[1], col[2], uv ? uv[i][0] : p[0] / 8, uv ? uv[i][1] : p[2] / 8));
   }
 
+  // An upright round shape from radius r0 at y0 to r1 at y1 (a cone when r1 is 0), with a
+  // sunlit side. Centre at (x, z) in the frame of origin o and heading h.
+  function cone(out, o, h, x, z, y0, y1, r0, r1, col, sides = 9) {
+    const ch = Math.cos(h), sh = Math.sin(h);
+    const P = (a, r, y) => { const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; return [o[0] + ch * px - sh * pz, o[1] + y, o[2] + sh * px + ch * pz]; };
+    const put = (p, k) => out.push(p[0], p[1], p[2], col[0] * k, col[1] * k, col[2] * k, 0, 0);
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2, b = ((i + 1) / sides) * Math.PI * 2;
+      const lit = v => 0.82 + 0.2 * Math.cos(v - 0.9);
+      put(P(a, r0, y0), lit(a) * 0.82); put(P(b, r0, y0), lit(b) * 0.82); put(P(b, r1, y1), lit(b) * 1.08);
+      put(P(a, r0, y0), lit(a) * 0.82); put(P(b, r1, y1), lit(b) * 1.08); put(P(a, r1, y1), lit(a) * 1.08);
+      if (r1 > 0) { put(P(0, 0, y1), 1.1); put(P(a, r1, y1), 1.1); put(P(b, r1, y1), 1.1); }
+    }
+  }
+  // A wheel: a disc of radius r on a sideways axle, from z0 to z1, centred at (x, y).
+  function disc(out, x, y, z0, z1, r, col, sides = 16) {
+    const P = (a, z, k = 1) => [x + Math.cos(a) * r * k, y + Math.sin(a) * r * k, z];
+    const put = (p, k) => out.push(p[0], p[1], p[2], col[0] * k, col[1] * k, col[2] * k, 0, 0);
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2, b = ((i + 1) / sides) * Math.PI * 2;
+      const lit = v => 0.75 + 0.35 * Math.max(0, Math.sin(v));
+      put(P(a, z0), lit(a)); put(P(b, z0), lit(b)); put(P(b, z1), lit(b));
+      put(P(a, z0), lit(a)); put(P(b, z1), lit(b)); put(P(a, z1), lit(a));
+      for (const z of [z0, z1]) { put([x, y, z], 1); put(P(a, z), 0.92); put(P(b, z), 0.92); }
+    }
+  }
+
   // ---------- Textures ----------
 
   function noiseTex(base, specks, seed) {
     const cv = document.createElement('canvas');
-    cv.width = cv.height = 64;
+    cv.width = cv.height = 256;
     const c = cv.getContext('2d');
     let r = seed >>> 0;
     const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
     c.fillStyle = css(base);
-    c.fillRect(0, 0, 64, 64);
+    c.fillRect(0, 0, 256, 256);
+    // Each speck colour at half strength and many times over, for a fine even grain.
     for (const [col, n, w, h] of specks) {
-      c.fillStyle = css(col);
-      for (let i = 0; i < n; i++) c.fillRect(Math.floor(rnd() * 64), Math.floor(rnd() * 64), w, h);
+      c.fillStyle = css(mixc(base, col, 0.6));
+      for (let i = 0; i < n * 9; i++) c.fillRect(Math.floor(rnd() * 256), Math.floor(rnd() * 256), w + (rnd() < 0.3), h + (rnd() < 0.3));
     }
     return cv;
   }
   function boardTex(boards) {
     const cv = document.createElement('canvas');
-    cv.width = 256; cv.height = 256;
+    cv.width = 1024; cv.height = 1024;
     const c = cv.getContext('2d');
+    c.scale(4, 4);
     boards.forEach(([text, bg, fg], i) => {
       const x = (i % 2) * 128, y = Math.floor(i / 2) * 32;
       c.fillStyle = bg; c.fillRect(x, y, 128, 32);
@@ -114,7 +143,7 @@ const ApexGL = (() => {
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
     let gl = null;
-    try { gl = canvas.getContext('webgl', { antialias: false, alpha: true, premultipliedAlpha: true }); } catch (e) { gl = null; }
+    try { gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true }); } catch (e) { gl = null; }
     if (!gl || typeof gl.createShader !== 'function') return null;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram();
@@ -130,6 +159,7 @@ const ApexGL = (() => {
     gl.uniform1i(u.tex, 0);
 
     const proj = M.create(), view = M.create(), ident = M.create(), model = M.create();
+    const aniso = gl.getExtension?.('EXT_texture_filter_anisotropic');
     const mesh = (data, old) => {
       const m = old || { buf: gl.createBuffer(), count: 0 };
       gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
@@ -145,11 +175,15 @@ const ApexGL = (() => {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       if (repeat) {
         gl.generateMipmap(gl.TEXTURE_2D);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       } else {
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       }
@@ -257,6 +291,20 @@ const ApexGL = (() => {
             // Painted run-off on the outside of the bend.
             if (side === -Math.sign(m) && !s.gravel && spec.style !== 'street') strip(solid, side * 1.22, side * 1.7, 0.015, [0.22, 0.55, 0.3]);
           }
+        }
+        // The racing line is darker where the cars have laid rubber on it.
+        if (!s.dirt && shape.line) {
+          const a0 = shape.line.off[i], a1 = shape.line.off[j % N];
+          for (const [half, dy, k] of [[0.26, 0.004, 0.9], [0.13, 0.007, 0.8]]) quad(road, at(i, a0 - half, dy), at(i, a0 + half, dy), at(j, a1 + half, dy), at(j, a1 - half, dy), [k, k, k * 1.01]);
+        }
+        if (!street && !s.tunnel && Math.abs(s.curve) > 3 && i % 2 === 0) {
+          const side = -Math.sign(s.curve), xb = side * (s.gravel === side ? 3.15 : 3.95);
+          if (!(side < 0 && pitSide)) cone(solid, at(i, xb, -0.03), 0, 0, 0, 0, 0.9, 0.42, 0.42, i % 8 < 4 ? [0.85, 0.2, 0.18] : [0.92, 0.92, 0.94], 8);
+        }
+        // Advertising hoardings along the barrier.
+        if (!street && !s.tunnel && i % 46 === 20) {
+          const side = Math.floor(i / 46) % 2 ? 1 : -1;
+          if (!(side < 0 && pitSide)) panel(board, at(i, side * 4.12, -0.03), head[i], side, o.boards[Math.floor(i / 46) % o.boards.length], boards, 0, 4.4, 0.6, 1.7, 0);
         }
         // Start line: a chequered band.
         if (i === 0) {
@@ -377,6 +425,8 @@ const ApexGL = (() => {
     function prop(out, bout, kind, o, h, side, brd, rnd, night, boards, sc = 1) {
       const B = (x0, x1, y0, y1, z0, z1, col, glow) => box(out, o, h, x0 * sc, x1 * sc, y0 * sc, y1 * sc, z0 * sc, z1 * sc, typeof col === 'string' ? rgb(col) : col, glow);
       const leaf = (cols) => cols.map(rgb);
+      // Round part: centre (x, z), from y0 to y1, radius r0 at the bottom and r1 at the top.
+      const R = (x, z, y0, y1, r0, r1, col, sides) => cone(out, o, h, x * sc, z * sc, y0 * sc, y1 * sc, r0 * sc, r1 * sc, typeof col === 'string' ? rgb(col) : col, sides);
       switch (kind) {
         case 'palm': {
           const bend = (rnd() - 0.5) * 0.5;
@@ -390,19 +440,21 @@ const ApexGL = (() => {
         }
         case 'pine': case 'snowpine': {
           const snow = kind === 'snowpine', g = leaf(['#2a6a34', '#2f7a3a', '#245c2d']);
-          B(-0.3, 0.3, 0, 1.4, -0.3, 0.3, '#5a3a22');
-          [[2.6, 1.2], [2.0, 2.5], [1.4, 3.7], [0.7, 4.8]].forEach(([w, y], k) => {
-            B(-w / 2, w / 2, y, y + 1.3, -w / 2, w / 2, g[k % 3]);
-            if (snow) B(-w * 0.7, w * 0.7, y + 1.3, y + 1.5, -w * 0.6, w * 0.6, '#eef4f8');
+          R(0, 0, 0, 1.5, 0.28, 0.22, '#5a3a22', 6);
+          [[1.7, 1.1], [1.35, 2.3], [1.0, 3.45], [0.65, 4.5]].forEach(([r, y], k) => {
+            R(0, 0, y, y + 1.9, r, 0, g[k % 3], 9);
+            if (snow) R(0, 0, y + 1.15, y + 1.93, r * 0.42, 0, '#eef4f8', 9);
           });
           break;
         }
         case 'oak': case 'blossom': case 'autumn': {
           const cols = leaf(kind === 'oak' ? ['#3a8a3a', '#45a045', '#2f7a32'] : kind === 'blossom' ? ['#ff9ec8', '#ffc0dc', '#f07ab0'] : ['#d8602a', '#f0a030', '#b8402a']);
-          B(-0.35, 0.35, 0, 2.2, -0.35, 0.35, kind === 'blossom' ? '#6a4030' : '#6a4a2a');
-          B(-1.6, 1.6, 1.8, 3.8, -1.6, 1.6, cols[0]);
-          B(-1.1, 1.3, 3.6, 4.6, -1.2, 1.0, cols[1]);
-          B(0.6, 2.0, 2.4, 3.6, -0.8, 1.2, cols[2]);
+          R(0, 0, 0, 2.3, 0.38, 0.26, kind === 'blossom' ? '#6a4030' : '#6a4a2a', 6);
+          // A crown of rounded clumps, each a double cone.
+          for (const [x, z, y, r, k] of [[0, 0, 3.1, 1.75, 0], [0.2, -0.1, 4.15, 1.2, 1], [1.15, 0.4, 2.9, 1.05, 2], [-1.0, -0.6, 2.8, 1.0, 1]]) {
+            R(x, z, y - r * 0.75, y, r * 0.55, r, cols[k]);
+            R(x, z, y, y + r * 0.8, r, r * 0.35, cols[k]);
+          }
           break;
         }
         case 'cactus':
@@ -411,7 +463,8 @@ const ApexGL = (() => {
           B(-1.0, -0.3, 1.6, 2.0, -0.25, 0.25, '#3f8a4a'); B(-1.0, -0.7, 2.0, 2.7, -0.25, 0.25, '#4a9a55');
           break;
         case 'rock':
-          B(-1.4, 1.2, 0, 1.2, -1.0, 1.1, '#9a6a4a'); B(-0.6, 0.9, 1.1, 1.9, -0.6, 0.6, '#a87a58');
+          R(0, 0, 0, 0.9, 1.45, 1.15, '#8a6a58', 7); R(0.15, 0.1, 0.9, 1.8, 1.15, 0.4, '#9a7a66', 7);
+          R(-1.1, 0.7, 0, 0.8, 0.7, 0.25, '#7a5c4c', 6);
           break;
         case 'lamp': {
           const zIn = -side * 0.9;
@@ -534,10 +587,24 @@ const ApexGL = (() => {
       b(0, 2, 1.2, 2.6, -1.5, 1.5, A);
       b(2, 13, 1.4, 3.4, -1.5, 1.5, P);
       b(4, 13, 3.4, 3.8, -0.6, 0.6, S);
-      // Front tyres, rims, stripes and suspension arms.
-      m(6, 12, 0, 6, 6.5, 10, K);
-      m(7.5, 10.5, 1.5, 4.5, 9.9, 10.15, RIM);
-      m(6, 12, 2.8, 3.2, 9.95, 10.1, TS);
+      // A round wheel on each side: tyre, coloured sidewall band, rim and hub.
+      const wheels = (x, r, z0, z1) => {
+        for (const side of [1, -1]) {
+          const at = (rad, a, b2, col) => disc(out, (HALF - x) * V, r * V, side * a * V, side * b2 * V, rad * V, col);
+          at(r, z0, z1, K);
+          at(r * 0.74, z1, z1 + 0.08, TS);
+          at(r * 0.62, z1 + 0.08, z1 + 0.14, K);
+          at(r * 0.48, z1 + 0.14, z1 + 0.22, RIM);
+          at(r * 0.14, z1 + 0.22, z1 + 0.4, [0.75, 0.77, 0.8]);
+        }
+      };
+      // Front tyres and suspension arms.
+      wheels(9, 3.25, 6.5, 10);
+      // Mirrors.
+      m(16, 17.2, 5.2, 6.4, 3.6, 5.6, P);
+      m(16.4, 17, 4.8, 5.3, 3, 4, C);
+      // Front wing flaps.
+      b(2.4, 3.8, 2, 2.5, -8.6, -1.8, A); b(2.4, 3.8, 2, 2.5, 1.8, 8.6, A);
       m(8, 9, 3, 3.6, 1.5, 6.5, C);
       m(10, 11, 2.2, 2.8, 1.5, 6.5, C);
       // Floor.
@@ -564,10 +631,8 @@ const ApexGL = (() => {
       b(33, 38, 0.8, 5, -1.8, 1.8, P);
       b(24, 38, 7.4, 7.6, -0.4, 0.4, A);
       b(27, 38, 5, 7.4, -0.3, 0.3, A);
-      // Rear tyres with rims and stripes.
-      m(32, 40.5, 0, 7.4, 6, 10.5, K);
-      m(34, 38.5, 1.8, 5.6, 10.4, 10.65, RIM);
-      m(32, 40.5, 3.4, 3.9, 10.45, 10.6, TS);
+      // Rear tyres.
+      wheels(36.2, 4.1, 6, 10.5);
       m(35, 37, 3.6, 4.3, 1.8, 6, C);
       // Diffuser and rain light.
       b(38, 44, 0, 2.4, -6, 6, C);
@@ -581,13 +646,17 @@ const ApexGL = (() => {
       carMeshes.set(k, mm);
       return mm;
     }
-    const shadow = mesh((() => { const out = []; quad(out, [-23 * V, 0.03, -11 * V], [23 * V, 0.03, -11 * V], [23 * V, 0.03, 11 * V], [-23 * V, 0.03, 11 * V], [0, 0, 0]); return out; })());
+    const shadow = mesh((() => {
+      const out = [];
+      for (const [x, z, y] of [[24, 12, 0.028], [21.5, 10.2, 0.032], [18, 8, 0.036]]) quad(out, [-x * V, y, -z * V], [x * V, y, -z * V], [x * V, y, z * V], [-x * V, y, z * V], [0, 0, 0]);
+      return out;
+    })());
 
     // ---------- Frame ----------
 
     const pose = new WeakMap();   // car -> { dist, x, yaw }
     const tmp = M.create();
-    let camYaw = null;
+    let camYaw = null, lineMesh = null;
     const camState = { yaw: 0, pitch: 0 };
 
     // dist/x -> world position and heading, with the height of the road there.
@@ -615,8 +684,11 @@ const ApexGL = (() => {
         let p = pose.get(car);
         if (!p) { p = { dist: car.dist, x: car.x, yaw: 0 }; pose.set(car, p); }
         const dd = car.dist - p.dist, dx = car.x - p.x;
-        const target = Math.abs(dd) > 0.01 && Math.abs(dd) < SEG * 20 ? Math.atan2(dx * RW, dd / SEG) : 0;
-        p.yaw += (Math.max(-0.5, Math.min(0.5, target)) - p.yaw) * Math.min(1, dt * 10);
+        // Your car and the bots know their own heading; online rivals are worked out from movement.
+        const own = !car.remote && car.psi !== undefined;
+        const target = own ? car.psi : Math.abs(dd) > 0.01 && Math.abs(dd) < SEG * 20 ? Math.atan2(dx * RW, dd / SEG) : 0;
+        // A known heading is used as it is: easing it would lag behind the road and judder.
+        p.yaw += (Math.max(-1.1, Math.min(1.1, target)) - p.yaw) * (own ? 1 : Math.min(1, dt * 10));
         p.dist = car.dist; p.x = car.x;
       }
 
@@ -625,9 +697,9 @@ const ApexGL = (() => {
       const fov = mode === 'cockpit' ? 1.2 : 1.0;
       let eye, yaw, pitch;
       if (mode === 'chase') {
-        const tgt = me[3] + pyaw * 0.4;
+        const tgt = me[3] + pyaw;   // the camera sits behind the car, not the road
         if (camYaw === null || Math.abs(Math.atan2(Math.sin(tgt - camYaw), Math.cos(tgt - camYaw))) > 1.2) camYaw = tgt;
-        camYaw += Math.atan2(Math.sin(tgt - camYaw), Math.cos(tgt - camYaw)) * Math.min(1, dt * 6);
+        camYaw += Math.atan2(Math.sin(tgt - camYaw), Math.cos(tgt - camYaw)) * Math.min(1, dt * 9);
         const back = 5.6, up = 2.1;
         const bh = place(player.dist - back * SEG, player.x, SEG)[1];
         eye = [me[0] - Math.cos(camYaw) * back, Math.max(me[1], bh) + up, me[2] - Math.sin(camYaw) * back];
@@ -645,7 +717,7 @@ const ApexGL = (() => {
         camYaw = null;
       }
       camState.yaw = yaw; camState.pitch = pitch;
-      M.perspective(proj, fov, w / h, 0.1, 700);
+      M.perspective(proj, fov, w / h, 0.2, 700);
       M.fps(view, eye[0], eye[1], eye[2], yaw + Math.PI / 2, pitch);
       gl.uniformMatrix4fv(u.proj, false, proj);
       gl.uniformMatrix4fv(u.view, false, view);
@@ -660,6 +732,20 @@ const ApexGL = (() => {
       gl.depthMask(true);
       for (const [m, t] of statics) draw(m, t);
 
+      // Racing line: a dashed ribbon over the tarmac, coloured by the braking it asks for.
+      if (o.line) {
+        const data = [], N = T.N;
+        for (let k = 2; k < 170; k++) {
+          const i = (o.line.from + k) % N, j = (i + 1) % N;
+          if (i % 4 === 3) continue;
+          const col = rgb(o.line.color(i)), a0 = o.line.off[i], a1 = o.line.off[j];
+          const glow = [col[0] + 2, col[1], col[2]];
+          quad(data, T.at(i, a0 - 0.035, 0.024), T.at(i, a0 + 0.035, 0.024), T.at(j, a1 + 0.035, 0.024), T.at(j, a1 - 0.035, 0.024), glow);
+        }
+        lineMesh = mesh(data, lineMesh);
+        draw(lineMesh, null);
+      }
+
       // Cars.
       const drawCar = (car, L, alpha) => {
         const p = place(car.dist, car.x, SEG);
@@ -672,7 +758,7 @@ const ApexGL = (() => {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
-      gl.uniform1f(u.alpha, 0.3);
+      gl.uniform1f(u.alpha, 0.17);
       for (const car of cars) {
         if (car === player && mode !== 'chase') continue;
         const p = place(car.dist, car.x, SEG);

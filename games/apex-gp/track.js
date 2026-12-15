@@ -213,5 +213,36 @@ const ApexTrack = (() => {
     return out;
   }
 
-  return { build, rng };
+  // ---------- Racing line ----------
+
+  // The line that bends least while staying on the road: each point is pulled to where its
+  // neighbours would put a smooth curve through it, coarse spacing first, then finer.
+  // half: road half-width in segments. off[i] is -1..1 across the road, curv[i] is the line's
+  // own curvature (radians per segment) and len[i] the distance to the next point on it.
+  function racingLine(shape, half, edge = 0.86) {
+    if (shape.line) return shape.line;
+    const { N, pts, head } = shape;
+    const nx = head.map(h => -Math.sin(h)), ny = head.map(h => Math.cos(h));
+    const off = new Float64Array(N);
+    const qx = i => pts[i][0] + nx[i] * off[i] * half, qy = i => pts[i][1] + ny[i] * off[i] * half;
+    for (const k of [48, 32, 24, 16, 12, 8, 6, 4, 2, 1]) {
+      for (let pass = 0; pass < 80; pass++) {
+        for (let i = 0; i < N; i++) {
+          const a = (i - k + N) % N, b = (i + k) % N, aa = (i - 2 * k + N * 2) % N, bb = (i + 2 * k) % N;
+          const x = (4 * (qx(a) + qx(b)) - qx(aa) - qx(bb)) / 6, y = (4 * (qy(a) + qy(b)) - qy(aa) - qy(bb)) / 6;
+          const o = ((x - pts[i][0]) * nx[i] + (y - pts[i][1]) * ny[i]) / half;
+          off[i] = Math.max(-edge, Math.min(edge, o));
+        }
+      }
+    }
+    const q = pts.map((_, i) => [qx(i), qy(i)]);
+    const len = q.map((p, i) => Math.hypot(q[(i + 1) % N][0] - p[0], q[(i + 1) % N][1] - p[1]));
+    const dir = q.map((p, i) => Math.atan2(q[(i + 1) % N][1] - p[1], q[(i + 1) % N][0] - p[0]));
+    const raw = dir.map((h, i) => wrap(h - dir[(i - 1 + N) % N]) / (len[i] || 1));
+    const curv = raw.map((_, i) => { let s = 0; for (let k = -5; k <= 5; k++) s += raw[(i + k + N) % N]; return s / 11; });
+    shape.line = { off: Float32Array.from(off), curv, len };
+    return shape.line;
+  }
+
+  return { build, rng, racingLine };
 })();
