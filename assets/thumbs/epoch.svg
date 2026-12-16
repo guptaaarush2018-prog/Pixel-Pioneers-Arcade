@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2140"/><stop offset=".6" stop-color="#7a3b2e"/><stop offset="1" stop-color="#e08a3c"/></linearGradient>
+    <radialGradient id="f" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd27a" stop-opacity=".9"/><stop offset="1" stop-color="#ff7a2e" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#e)"/>
+  <circle cx="160" cy="118" r="34" fill="#ffc53d" opacity=".8"/>
+  <path d="M0 132 L44 92 L78 116 L118 70 L146 104 L160 96 L174 104 L202 66 L240 112 L276 86 L320 124 V160 H0z" fill="#2b1d2a"/>
+  <path d="M150 160 L156 104 L160 98 L164 104 L170 160z" fill="#e08a3c" opacity=".55"/>
+  <rect y="156" width="320" height="44" fill="#140e16"/>
+  <circle cx="92" cy="150" r="26" fill="url(#f)"/>
+  <path d="M84 156 q8 -24 8 -30 q4 10 10 14 q-2 -8 2 -14 q6 14 0 30z" fill="#ffb347"/>
+  <g stroke="#140e16" stroke-width="5" stroke-linecap="round" fill="none">
+    <circle cx="226" cy="114" r="8" fill="#140e16"/>
+    <path d="M226 122 v22 M226 128 l-10 12 M226 128 l12 8 M226 144 l-8 14 M226 144 l8 14 M240 112 v46"/>
+  </g>
+  <text x="160" y="182" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="18" fill="#eceef2" letter-spacing="6">EPOCH</text>
+  <text x="160" y="196" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="9" fill="#ffc53d" letter-spacing="3">FROM THE FIRST FIRE</text>
+</svg>

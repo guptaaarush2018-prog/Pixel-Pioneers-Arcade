@@ -22,6 +22,15 @@ window.CATALOG = [
     online: 'live',
   },
   {
+    id: 'epoch',
+    title: 'Epoch',
+    genre: 'Adventure',
+    desc: 'A 3D journey through human history. Sent back from 2879, you teach the first people fire, farming, writing and iron, and keep them alive through what comes for them. Made by Pixel Pioneers Studios.',
+    url: 'https://pixel-pioneers-studios.github.io/Epoch/',
+    thumb: 'assets/thumbs/epoch.svg',
+    by: 'Pixel Pioneers Studios ↗',
+  },
+  {
     id: 'paintball-arena',
     title: 'Paintball Arena',
     genre: 'Fighting',
