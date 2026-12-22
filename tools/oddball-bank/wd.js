@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const CACHE = path.join(__dirname, 'cache');
-const UA = 'PixelPioneersArcade-OddballBank/1.0 (offline build script; https://www.wikidata.org/wiki/Wikidata:Data_access)';
+const UA = 'trivia-list-builder/1.0 (offline build script)';
 const ENDPOINT = 'https://query.wikidata.org/sparql';
 const PREFIXES = `PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
@@ -16,6 +16,8 @@ PREFIX bd: <http://www.bigdata.com/rdf#>
 `;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let last = 0;
+// --cached: build from what's already on disk and never ask Wikidata (anything missing is skipped).
+const offline = process.argv.includes('--cached');
 
 async function polite() {
   const wait = last + 1200 - Date.now();
@@ -27,6 +29,7 @@ function cached(kind, key, make) {
   fs.mkdirSync(CACHE, { recursive: true });
   const f = path.join(CACHE, `${kind}-${crypto.createHash('sha1').update(key).digest('hex').slice(0, 20)}.json`);
   if (fs.existsSync(f)) return Promise.resolve(JSON.parse(fs.readFileSync(f, 'utf8')));
+  if (offline) return Promise.reject(new Error('not in the cache'));
   return make().then(v => { if (v !== undefined) fs.writeFileSync(f, JSON.stringify(v)); return v; });
 }
 
@@ -71,14 +74,17 @@ async function describe(ids) {
   const out = {};
   for (let i = 0; i < ids.length; i += 50) {
     const part = ids.slice(i, i + 50);
-    const json = await cached('e', part.join(','), async () => {
-      await polite();
-      const u = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels|descriptions&languages=en&ids=${part.join('|')}`;
-      const res = await fetch(u, { headers: { 'User-Agent': UA } });
-      if (!res.ok) throw new Error('wbgetentities ' + res.status);
-      return res.json();
+    const json = await cached('e', 'mul,' + part.join(','), async () => {
+      const u = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels|descriptions&languages=en|mul&ids=${part.join('|')}`;
+      for (let k = 0; ; k++) {
+        await polite();
+        const res = await fetch(u, { headers: { 'User-Agent': UA } });
+        if (res.ok) return res.json();
+        if (k > 5 || (res.status !== 429 && res.status < 500)) throw new Error('wbgetentities ' + res.status);
+        await sleep(Math.max((+res.headers.get('retry-after') || 0) * 1000, 10000 * (k + 1)));
+      }
     });
-    for (const [id, e] of Object.entries(json.entities || {})) out[id] = { label: e.labels?.en?.value || null, desc: e.descriptions?.en?.value || '' };
+    for (const [id, e] of Object.entries(json.entities || {})) out[id] = { label: e.labels?.en?.value || e.labels?.mul?.value || null, desc: e.descriptions?.en?.value || '' };
   }
   return out;
 }
@@ -87,14 +93,22 @@ async function describe(ids) {
 // description matches `want`).
 async function search(name, want) {
   const json = await cached('s', name, async () => {
-    await polite();
     const u = `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&type=item&limit=10&search=${encodeURIComponent(name)}`;
-    const res = await fetch(u, { headers: { 'User-Agent': UA } });
-    if (!res.ok) throw new Error('wbsearchentities ' + res.status);
-    return res.json();
+    for (let k = 0; k < 6; k++) {
+      await polite();
+      const res = await fetch(u, { headers: { 'User-Agent': UA } });
+      const out = res.ok ? await res.json() : null;
+      // "Search is too busy" comes back as a 200 with an error in it: wait, and never cache it.
+      if (out && !out.error) return out;
+      console.warn(`  [wd] search ${out ? out.error.code : res.status}, retrying`);
+      await sleep(5000 * (k + 1));
+    }
+    throw new Error('search failed after retries');
   });
   const hits = json.search || [];
-  const hit = want ? hits.find(h => want.test(h.description || '')) : hits[0];
+  // Descriptions get reworded, so an exact name counts too when none of them match.
+  const hit = !want ? hits[0] : hits.find(h => want.test(h.description || ''))
+    || hits.find(h => (h.label || '').toLowerCase() === name.toLowerCase() && !/family name|given name|disambiguation|scientific article|album|single|song|film by|painting/i.test(h.description || ''));
   return hit ? { id: hit.id, label: hit.label, desc: hit.description || '' } : null;
 }
 

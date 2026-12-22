@@ -27,7 +27,7 @@
      party.html() / party.wire(panel)   "Play online" buttons for a menu panel
      party.state(s)  party.world(w)  party.send(type, data, to)
      party.end({ title, rows: [{ name, text, win }] })   host only: the round is over
-     party.leave()   party.on   party.isHost   party.me   party.names   party.match   party.inRound
+     party.leave()   party.on   party.isHost   party.host   party.me   party.names   party.match   party.inRound
      Party.invite()  the ?party=CODE in the URL (taken off it), if any; party.autoJoin() joins that
                      room, or opens it if nobody has yet (a friend challenge) */
 const Party = (() => {
@@ -350,6 +350,7 @@ const Party = (() => {
       send: (type, data, to) => lobby?.send(type, data, to),
       get on() { return !!lobby; },
       get isHost() { return isHost(); },
+      get host() { return lobby ? lobby.authority : -1; },
       get me() { return lobby ? lobby.slot : -1; },
       get names() { return lobby ? lobby.names : new Map(); },
       get match() { return match; },

@@ -86,3 +86,13 @@ window.ODDBALL_PROMPTS = [
   { id: 79, q: 'Name a color that isn\'t in the rainbow', a: 'pink, black, white, brown | gray/grey, gold, silver, magenta, turquoise, teal, beige, maroon | cyan, navy, lavender, tan, cream, peach, coral, salmon, burgundy, olive, lime, mint, aqua, fuchsia, khaki, ivory, charcoal, crimson, scarlet, amber, bronze, copper, rust, mauve, lilac, periwinkle, plum, taupe, sepia, ochre, sienna, umber, chartreuse, vermilion, cerise, cerulean, azure, sapphire, emerald, jade, ruby, mahogany, chocolate, caramel, mustard, champagne, sand, eggshell, off-white, rose, blush, wine, eggplant, aubergine, slate, steel, pewter, platinum, onyx, ebony, jet, obsidian, ash, smoke, snow, bone' },
   { id: 80, q: 'Name a ride or attraction at an amusement park', a: 'roller coaster/rollercoaster, ferris wheel | carousel/merry-go-round, bumper cars, log flume/log ride, water slide, drop tower | haunted house, teacups/teacup ride, swings/swing ride, pirate ship, go-karts/go karts, zipper, tilt-a-whirl, scrambler, gravitron, funhouse, house of mirrors/hall of mirrors, lazy river, wave pool, river rapids, kiddie rides, train ride, monorail, sky ride, chairlift, gondola | dark ride, wild mouse, inverted coaster, wooden coaster, launch coaster, flying coaster, spinning coaster, bobsled, the hammer, top spin, enterprise, round up, rotor, kamikaze, frisbee, slingshot, skycoaster, star flyer, giant swing, free fall, 4d theater, simulator, shooting gallery, ring toss, whack-a-mole, dunk tank, petting zoo, splash pad, scenic railway, octopus, spider, paratrooper, music express, himalaya, dodgems, ghost train, helter skelter, waltzer, chair-o-planes, matterhorn, space mountain, splash mountain, it\'s a small world' },
 ];
+
+// Which category each one belongs to (engine.js CATS); anything not listed is "things".
+{
+  const cats = {
+    world: [2, 6, 10, 11, 19, 24, 27, 32, 35, 46, 51, 57, 72],
+    nature: [1, 3, 7, 8, 12, 17, 18, 20, 21, 26, 28, 40, 49, 50, 54, 55, 63, 68, 77],
+    film: [36, 41, 47, 53, 60, 62], music: [14], sport: [15, 45, 73], people: [74], books: [4, 13, 29, 37, 43, 67, 78],
+  };
+  for (const [cat, ids] of Object.entries(cats)) for (const p of window.ODDBALL_PROMPTS) if (ids.includes(p.id)) p.cat = cat;
+}
