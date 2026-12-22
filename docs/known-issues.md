@@ -16,6 +16,6 @@ Not added: `docs/games.md` has uncommitted edits from other work, so the rows ar
 
 ## Stale `catalog.js` cache tags
 
-`assets/js/catalog.js` has uncommitted changes (Oddball: party mode, new goals and achievements). `index.html` was bumped to `?v=20261222`, but 81 other pages still load `catalog.js?v=20261217`: all 77 game pages that use it, plus `profile.html`, `mod.html`, `leaderboards.html` and `lobby.html`. Once the catalog change is committed, bump those tags to match, or those pages can serve the old catalog from cache.
+`assets/js/catalog.js` has uncommitted changes (Oddball: party mode, new goals and achievements). `index.html` was bumped to `?v=20261222`, but 78 other pages still load `catalog.js?v=20261217`: 74 game pages, plus `profile.html`, `mod.html`, `leaderboards.html` and `lobby.html`. Once the catalog change is committed, bump those tags to match, or those pages can serve the old catalog from cache.
 
 `relay.js` and `party.js` also have uncommitted changes, but pages load them with no `?v=` tag, so there is nothing to compare.
