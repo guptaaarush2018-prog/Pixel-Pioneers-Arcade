@@ -35,6 +35,16 @@ Open `index.html` in a browser, or:
 python3 -m http.server 8000
 ```
 
+## Test the games
+
+These drive headless Google Chrome against a local copy of the site. Nothing outside it can be reached and scores aren't posted, so a run never touches live data.
+
+```sh
+node tools/smoke-all/run.mjs                 # start every game, press things, report errors (--only=id,id)
+node tools/oddball-bank/play.mjs             # play Oddball through: daily, archive, free play, duel, party
+node tools/oddball-bank/test.js              # Oddball's rules and prompt bank, no browser
+```
+
 ## Turn on online features (optional)
 
 GitHub Pages only serves static files, so online features talk directly from the browser to a free Firebase Realtime Database. There's no server of your own and no SDK; the site uses Firebase's plain web API.
