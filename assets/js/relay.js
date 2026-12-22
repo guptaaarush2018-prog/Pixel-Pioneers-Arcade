@@ -103,6 +103,8 @@ const Relay = (() => {
       bar.className = 'quick-chat';
       bar.innerHTML = `<button class="qc-toggle" type="button" aria-expanded="true" title="Quick chat">💬</button>
         <div class="qc-lines">${LINES.map((l, i) => `<button type="button" data-i="${i}">${l}</button>`).join('')}</div>`;
+      // On a laptop or phone the open row covers a duel's score strip, so there it starts folded.
+      if (typeof Versus !== 'undefined' && innerWidth < 1500) { bar.classList.add('closed'); bar.firstChild.setAttribute('aria-expanded', 'false'); }
       bar.querySelector('.qc-toggle').addEventListener('click', e => {
         const open = bar.classList.toggle('closed');
         e.currentTarget.setAttribute('aria-expanded', String(!open));
