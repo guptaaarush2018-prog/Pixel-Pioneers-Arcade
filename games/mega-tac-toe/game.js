@@ -303,4 +303,31 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!g) return ['No game started yet.'];
+    const can = state === 'playing' && Match.mine(g.turn);
+    const moves = can ? legal(g) : [];
+    const say = i => `board ${Math.floor(i / 9) + 1} square ${i % 9 + 1}`;
+    const rows = [];
+    for (let r = 0; r < 9; r++) {
+      if (r && r % 3 === 0) rows.push('------+-------+------');
+      rows.push([0, 1, 2].map(b => [0, 1, 2].map(k => '.XO'[g.cells[(Math.floor(r / 3) * 3 + b) * 9 + (r % 3) * 3 + k] + 1]).join(' ')).join(' | '));
+    }
+    const done = g.small.map((v, b) => (v === -1 ? '' : `board ${b + 1} ${v === 2 ? 'full, nobody won it' : `won by ${names[v]}`}`)).filter(Boolean);
+    return {
+      lines: [
+        state === 'playing' ? `${mode === 'local' || !Match.mine(g.turn) ? `${names[g.turn]}'s turn` : 'Your turn'}.` : 'Game over.',
+        `X = ${names[0]}, O = ${names[1]}, . = empty. Boards, and the squares in each, are numbered 1 to 9 left to right, top to bottom:`,
+        ...rows,
+        `Finished boards: ${done.join(', ') || 'none'}.`,
+        lastCell >= 0 && `Last move: ${say(lastCell)}.`,
+        state === 'playing' && (g.next === -1 || g.small[g.next] !== -1 ? 'The next move can go on any open board.' : `The next move must go on board ${g.next + 1}.`),
+        can && `Squares you can take: ${moves.map(i => `${say(i)} at ${at(...cellPos(i), CELL, CELL)}`).join(', ')}.`,
+        Match.label(),
+      ],
+      buttons: moves.map(i => ({ label: `Take ${say(i)}`, x: cellPos(i)[0], y: cellPos(i)[1], w: CELL, h: CELL })),
+    };
+  });
 })();

@@ -655,4 +655,25 @@
     onStop: () => { state = 'menu'; cells = null; },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!cells || state === 'menu') return ['No game started yet.'];
+    const can = state === 'playing' && Match.mine(turn);
+    const opening = !placed.has(turn);
+    const spots = can ? legal(cells, turn, opening) : [];
+    return {
+      lines: [
+        state === 'over' ? 'Game over.' : state !== 'playing' ? 'Cells are bursting.' : `${can && playMode !== 'local' ? 'Your turn' : `${nameOf(turn)}'s turn`} (${COLORS[turn].name}).`,
+        `Players: ${players.map(p => `${COLORS[p].name[0]} = ${nameOf(p)} (${COLORS[p].name}), ${cells.filter(c => c.o === p).length} cells`).join('; ')}.`,
+        'Each square is an owner and its dots, . = empty, ## = wall:',
+        ...Array.from({ length: n }, (_, r) => cells.slice(r * n, r * n + n).map(c => (c.wall ? '##' : c.o === -1 ? '. ' : COLORS[c.o].name[0] + c.d)).join(' ')),
+        at.grid(ox, oy, cell, cell),
+        can && (opening ? 'Click any empty square to place your first cell, with 3 dots.' : 'Click one of your own cells to add a dot. At four dots it bursts into its neighbours and takes them.'),
+        lastCell >= 0 && `Last move: column ${lastCell % n + 1}, row ${Math.floor(lastCell / n) + 1}.`,
+        Match.label(),
+      ],
+      buttons: spots.map(i => ({ label: `${opening ? 'Place on' : `Add a dot (${cells[i].d} now) to`} column ${i % n + 1} row ${Math.floor(i / n) + 1}`, x: ox + (i % n) * cell, y: oy + Math.floor(i / n) * cell, w: cell, h: cell })),
+    };
+  });
 })();

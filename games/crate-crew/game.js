@@ -295,4 +295,26 @@
   load(nextUp());
   showMenu();
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], () => {
+    if (!L || state === 'menu') return [];
+    const rows = L.rows.map((row, y) => [...row].map((_, x) => {
+      const k = x + ',' + y, pad = pads.has(k);
+      if (walls.has(k)) return '#';
+      if (you.x === x && you.y === y) return pad ? '+' : '@';
+      if (crateAt(x, y)) return pad ? '*' : '$';
+      return pad ? '.' : inside.has(k) ? '-' : ' ';
+    }).join('').trimEnd());
+    return {
+      lines: [
+        `Level ${li + 1} of ${LEVELS.length}. ${state === 'won' ? 'Cleared!' : `${crates.filter(c => c.onPad).length} of ${crates.length} crates on pads.`}`,
+        '# = wall, - = floor, . = pad, $ = crate, * = crate on a pad, @ = you, + = you on a pad:',
+        ...rows,
+        `Pushes ${pushes}, fewest possible ${L.par}. Moves ${moves}.`,
+        'Arrow keys walk and push. Z undoes, R restarts the level, M opens the level list.',
+      ],
+      buttons: BTNS.map(b => ({ label: { undo: 'Undo', reset: 'Restart level', menu: 'Level list' }[b.id], x: b.x, y: 10, w: 116, h: 28 })),
+    };
+  });
 })();

@@ -357,4 +357,25 @@
     },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    const glyph = i => ' ╵╶└╷│┌├╴┘─┴┐┤┬┼'[maskOf(i)];
+    const kind = i => (i === src ? 'G' : bits(board[i].sol) === 1 ? 'b' : '');
+    const rows = Array.from({ length: n }, (_, y) => board.slice(y * n, y * n + n)
+      .map((t, x) => (glyph(y * n + x) + kind(y * n + x) + (t.lit ? '*' : '')).padEnd(4)).join('').trimEnd());
+    const all = bulbs();
+    return {
+      lines: [
+        `Board ${boardNo + 1}, ${n} by ${n}. Turn tiles until every one is lit. ${lit} of ${board.length} tiles lit, ${all.filter(t => t.lit).length} of ${all.length} bulbs.`,
+        `Moves ${moves}, fewest possible ${par}.`,
+        banner?.text,
+        'Each tile shows the sides its wires reach. G = generator, b = bulb, * = lit:',
+        ...rows,
+        at.grid(ox, oy, cell, cell),
+        `A click turns a tile a quarter turn clockwise, a right-click turns it back. Keys: arrows move the marker (now at column ${focus % n + 1}, row ${Math.floor(focus / n) + 1}), Space turns it, Q turns it back.`,
+      ],
+      buttons: state === 'playing' ? board.map((t, i) => ({ label: `Turn tile column ${i % n + 1} row ${Math.floor(i / n) + 1}`, x: ox + (i % n) * cell, y: oy + Math.floor(i / n) * cell, w: cell, h: cell })) : [],
+    };
+  });
 })();

@@ -353,4 +353,19 @@
     },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (state === 'menu') return ['No game started yet.'];
+    const size = Object.keys(TIERS).map(Number).filter(t => bodies.some(b => b.tier === t));
+    return [
+      `${state === 'play' ? 'In play' : 'Not in play'}. Two of the same size merge into the next size up. The game ends if the pile stays over the line near the top.`,
+      `Ready to drop: ${TIERS[next].name}. After that: ${TIERS[after].name}. Score ${score}.`,
+      overT > 0.3 && 'The pile is over the line!',
+      `Click inside the jar to drop there. The jar's floor runs from ${at(JAR_L, FLOOR)} to ${at(JAR_R, FLOOR)}, and the line is at ${at(JAR_L, LINE)}.`,
+      `Sizes, smallest first: ${TIERS.map(t => t.name).join(', ')}.`,
+      'In the jar:',
+      ...(size.length ? size.map(t => `${TIERS[t].name}: ${bodies.filter(b => b.tier === t).map(b => at(b.x, b.y)).join(' ')}`) : ['nothing yet']),
+    ];
+  });
 })();

@@ -1,6 +1,7 @@
 // Opens every game in headless Chrome, starts it, mashes keys and the mouse for a few seconds, and
 // reports page errors, missing files and games that never started or stopped drawing.
-//   node tools/smoke-all/run.mjs [--only=id,id] [--jobs=6] [--play=5] [--shots=dir] [--soft]
+//   node tools/smoke-all/run.mjs [--only=id,id] [--jobs=6] [--play=5] [--shots=dir] [--text=dir] [--soft]
+// --text saves each game's #screen-text (what AI agents and screen readers get) to dir/<game>.txt.
 // --soft draws 3D in software, for machines without a GPU (several times slower).
 // Nothing but the local server can be reached (websockets included) and score posting is stubbed, so a run never touches live data.
 import { spawn } from 'node:child_process';
@@ -15,6 +16,7 @@ const args = Object.fromEntries(process.argv.slice(2).map(a => { const m = a.mat
 const only = args.only ? String(args.only).split(',') : null;
 const JOBS = +(args.jobs || 6), PLAY = +(args.play || 5) * 1000, SHOTS = args.shots;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+if (args.text) mkdirSync(args.text, { recursive: true });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
@@ -64,7 +66,7 @@ const CLICK_START = `(() => {
   const seen = b => { const r = b.getBoundingClientRect(); const s = getComputedStyle(b); return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none' && !b.disabled; };
   const ov = document.querySelector('#overlay'), open = ov && !ov.hidden && seen(ov);
   const txt = b => (b.textContent || '').trim().replace(/\\s+/g, ' ');
-  const bs = [...(open ? ov : document).querySelectorAll('button, .btn, [role=button], a.btn')].filter(b => seen(b) && !used.has(txt(b)) && !b.closest('.topbar, .chat, header'));
+  const bs = [...(open ? ov : document).querySelectorAll('button, .btn, [role=button], a.btn')].filter(b => seen(b) && !used.has(txt(b)) && !b.closest('.topbar, .chat, header') && !b.matches('.screen-hotspot'));
   const no = /online|public|join|public|create room|sound|mute|menu|^.? ?back$|leaderboard|settings|shop|upgrades|quit|share|how to|reset|erase|delete|invite|friend|garage|skins|career|two players, |two players$/i;
   const option = b => b.matches('.chip, [aria-pressed], [data-level], [data-map], [data-skin], [data-tab], [data-bot]') || /^(easy|normal|medium|hard|insane|rookie|pro)\\b/i.test(txt(b));
   const verb = /^[^a-z0-9]*(play|start|campaign|endless|deal|begin|go|race|quick|new game|new run|hit the streets|let.?s|launch|fight|kick ?off|tee off|dive|drop|run|brawl|battle|free play|enter|continue|next|duel|got it|deploy|ride|light)/i;
@@ -76,7 +78,7 @@ const CLICK_START = `(() => {
   b.click();
   return txt(b).slice(0, 40) || '(icon)';
 })()`;
-const STATE = `(() => { const ov = document.querySelector('#overlay'); return { frames: __frames, open: !!ov && !ov.hidden && getComputedStyle(ov).display !== 'none', text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 4000), title: document.title }; })()`;
+const STATE = `(() => { const ov = document.querySelector('#overlay'), st = document.querySelector('#screen-text')?.textContent || ''; return { frames: __frames, screenText: st, spots: document.querySelectorAll('.screen-hotspot').length, open: !!ov && !ov.hidden && getComputedStyle(ov).display !== 'none', text: document.body.innerText.replace(st, '').replace(/\\s+/g, ' ').slice(0, 4000), title: document.title }; })()`;
 const KEYS = [['ArrowUp', 38], ['ArrowLeft', 37], ['ArrowRight', 39], ['ArrowDown', 40], [' ', 32, 'Space'], ['w', 87, 'KeyW'], ['a', 65, 'KeyA'], ['s', 83, 'KeyS'], ['d', 68, 'KeyD'], ['f', 70, 'KeyF'], ['Enter', 13], ['e', 69, 'KeyE'], ['1', 49, 'Digit1']];
 
 async function test(game) {
@@ -128,6 +130,7 @@ async function test(game) {
   }
   const last = await ev(STATE);
   await shot('b');
+  if (args.text) writeFileSync(join(args.text, `${game}.txt`), `--- started\n${started?.screenText}\n--- after playing\n${last?.screenText}\n--- ${last?.spots} buttons\n`);
   const fps = started && last ? Math.round((last.frames - started.frames) / (PLAY / 1000)) : 0;
   const notes = [];
   if (!last) notes.push('PAGE STOPPED ANSWERING');

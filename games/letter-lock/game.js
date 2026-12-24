@@ -423,4 +423,25 @@
     },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], () => {
+    if (state === 'ready') return ['No game started yet.'];
+    const SPOT = ['not in the word', 'in the word, wrong spot', 'right spot'];
+    const known = v => Object.keys(keysState).filter(k => keysState[k] === v).join(' ').toUpperCase() || 'none';
+    return {
+      lines: [
+        `Guess the ${LEN}-letter word. ${rows.length} of ${ROWS} guesses used. ${Math.ceil(timeLeft)} s left.${chain ? ` Chain ×${chain}.` : ''}`,
+        ...rows.map((row, i) => `Guess ${i + 1}, ${row.word.toUpperCase()}: ${[...row.word].map((l, k) => `${l.toUpperCase()} ${SPOT[row.res[k]]}`).join('; ')}.`),
+        !next && rows.length < ROWS && `Typing now: ${cur.map((l, i) => (l ? l.toUpperCase() + (i in locked ? ' (locked)' : '') : '_')).join(' ')}`,
+        msg?.text,
+        `Letters in the right spot: ${known(2)}. In the word: ${known(1)}. Not in the word: ${known(0)}.`,
+        `Type letters to fill the gaps; locked letters are filled in already. Enter submits, Backspace erases. Keys that reveal a letter: ${keys}.`,
+      ],
+      buttons: state === 'playing' ? [
+        ...keyRects.map(({ k, ...box }) => ({ label: k === '>' ? 'Enter' : k === '<' ? 'Erase' : `Letter ${k}`, ...box })),
+        ...(keys ? [{ label: 'Use a key to reveal a letter', ...keyBtn }] : []),
+      ] : [],
+    };
+  });
 })();

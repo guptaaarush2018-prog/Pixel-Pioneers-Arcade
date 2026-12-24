@@ -621,4 +621,20 @@
     intro: { title: 'Tile Tumble', html: menuHtml(), button: 'Play', onAction: start, onRender: menuRender },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], () => {
+    if (state === 'menu') return ['No game started yet.'];
+    const mark = t => (!t || t.delay > 0 ? '.' : t.kind === 'n' ? String(valueOf(t.lv)) : { bomb: 'Bomb', wild: 'Prism', freeze: 'Frost' }[t.kind]).padEnd(6);
+    return {
+      lines: [
+        `${mode === 'daily' ? `Daily ${seedLabel}` : mode === 'blitz' ? `Blitz, ${Math.ceil(left)} s left` : 'Classic'}. Score ${score}, ${moves} moves.${frozen > 0 ? ` Frozen: no new tiles for ${frozen} moves.` : ''}`,
+        `The board, ${N} by ${N}, . = empty:`,
+        ...Array.from({ length: N }, (_, r) => grid.slice(r * N, r * N + N).map(mark).join('').trimEnd()),
+        'Arrow keys slide every tile that way, and two tiles with the same number fuse into double. Bomb: hit any gem to blast the 3 by 3 around it. Prism: fuses with any gem and doubles it. Frost: melts into a gem for 3 moves with no new tiles.',
+        `Undos left: ${undos} (U).`,
+      ],
+      buttons: undos > 0 && undoStack.length > 0 && live() ? [{ label: 'Undo', ...UNDO_BTN }] : [],
+    };
+  });
 })();

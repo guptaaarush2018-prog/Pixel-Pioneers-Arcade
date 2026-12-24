@@ -390,4 +390,24 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!board) return ['No game started yet.'];
+    const can = state === 'playing' && Match.mine(turn) && !anim;
+    const open = [...Array(N).keys()].filter(c => dropRow(board, c) >= 0);
+    return {
+      lines: [
+        state === 'playing' ? `${mode === 'local' || !Match.mine(turn) ? `${names[turn]}'s turn` : 'Your turn'}.` : 'Game over.',
+        `X = ${names[0]} (yellow), O = ${names[1]} (blue), . = empty. Rows from top to bottom, columns 1 to ${N}:`,
+        ...board.map(row => row.map(v => '.XO'[v + 1]).join(' ')),
+        winLine && `Four in a row: ${winLine.map(([r, c]) => `column ${c + 1} row ${r + 1}`).join(', ')}.`,
+        last && state === 'playing' && `Last piece: column ${last[1] + 1}, row ${last[0] + 1}.`,
+        `Tilts left: ${names[0]} ${tilts[0]}, ${names[1]} ${tilts[1]}.`,
+        can && `To drop a piece, press 1 to ${N} or click a column: ${open.map(c => `${c + 1} at ${at(BX + c * CELL, BY, CELL, N * CELL)}`).join(', ')}. ${tilts[turn] ? 'Q or E tilts the board left or right.' : ''}`,
+        Match.label(),
+      ],
+      buttons: can ? open.map(c => ({ label: `Drop in column ${c + 1}`, x: BX + c * CELL, y: BY, w: CELL, h: N * CELL })) : [],
+    };
+  });
 })();

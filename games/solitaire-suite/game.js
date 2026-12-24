@@ -933,4 +933,41 @@
   mode = 'menu';
   showMenu();
   requestAnimationFrame(loop);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!S || !slots || mode === 'finding') return ['No game dealt yet.'];
+    const card = id => ['A', 2, 3, 4, 5, 6, 7, 8, 9, 10, 'J', 'Q', 'K'][S.cards[id].r - 1] + '♠♥♦♣'[S.cards[id].s];
+    const top = p => (p.length ? card(p[p.length - 1]) : 'empty');
+    const spider = S.cfg.kind === 'spider';
+    const buttons = [];
+    if (slots.stock && (S.stock.length || S.waste.length)) buttons.push({ label: spider ? 'Deal from stock' : S.stock.length ? 'Turn over from stock' : 'Restart the stock', x: slots.stock.x, y: slots.stock.y, w: CW, h: CH });
+    const wasteX = slots.waste && slots.waste.x + (Math.min(S.ws, 3, S.waste.length) - 1) * 24;
+    if (S.waste.length) buttons.push({ label: `Play ${top(S.waste)} from waste`, x: wasteX, y: slots.waste.y, w: CW, h: CH });
+    S.c.forEach((p, i) => p.length && buttons.push({ label: `Play ${top(p)} from cell ${i + 1}`, x: slots.c[i].x, y: slots.c[i].y, w: CW, h: CH }));
+    const columns = S.t.map((col, i) => {
+      const cards = col.map((id, j) => {
+        if (!S.up[id]) return 'face-down';
+        const pos = tabPos(i, j), box = { x: pos.x, y: pos.y, w: CW, h: j === col.length - 1 ? CH : Math.max(8, tabPos(i, j + 1).y - pos.y) };
+        if (E.canGrab(S, 't', i, j)) buttons.push({ label: `Play ${card(id)} from column ${i + 1}`, ...box });
+        return `${card(id)} ${at(box.x, box.y, box.w, box.h)}`;
+      });
+      return `Column ${i + 1}, bottom of the pile to the front: ${cards.join(', ') || `empty ${at(slots.colX[i], TAB_Y, CW, CH)}`}`;
+    });
+    const pile = m => (m.k === 't' ? `column ${m.i + 1}` : m.k === 'f' ? 'the foundations' : m.k === 'c' ? `cell ${m.i + 1}` : 'the waste');
+    return {
+      lines: [
+        `${LABEL[vkey] || S.cfg.kind}. ${S.moves} moves.${finished ? ' Finished.' : ''}`,
+        msg && performance.now() < msg.until && msg.text,
+        slots.stock && `Stock: ${S.stock.length} cards at ${at(slots.stock.x, slots.stock.y, CW, CH)}.`,
+        slots.waste && `Waste: ${S.waste.length ? `${S.waste.slice(-Math.max(1, Math.min(S.ws, 3))).map(card).join(', ')}, last one on top at ${at(wasteX, slots.waste.y, CW, CH)}` : 'empty'}.`,
+        S.c.length > 0 && `Free cells: ${S.c.map((p, i) => `${top(p)} ${at(slots.c[i].x, slots.c[i].y, CW, CH)}`).join(', ')}.`,
+        spider ? `Completed runs: ${S.f.filter(p => p.length).length} of 8.` : `Foundations: ${S.f.map((p, i) => `${top(p)} ${at(slots.f[i].x, slots.f[i].y, CW, CH)}`).join(', ')}.`,
+        ...columns,
+        hint && (hint.m.draw ? 'Hint: use the stock.' : `Hint: move ${card(E.get(S, hint.m.from.k, hint.m.from.i)[hint.m.from.idx])} from ${pile(hint.m.from)} to ${pile(hint.m.to)}.`),
+        'Click a face-up card to move it, with any cards in front of it, to the best place it fits. To choose the place, drag it there. U undoes, H gives a hint.',
+      ],
+      buttons: mode === 'play' ? buttons : [],
+    };
+  });
 })();

@@ -519,6 +519,20 @@
     requestAnimationFrame(frame);
   }
 
+  // The falling words as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], () => {
+    if (state === 'ready') return ['Not started yet. Press Start typing.'];
+    const stats = `wave ${wave}, score ${score}, shields ${Math.max(0, shields)} of ${MAX_SHIELDS}, streak ${streak}, multiplier x${multiplier()}.`;
+    if (state === 'over') return [`Game over: ${stats}`];
+    const list = [...words].map(w => ({ w, secs: Math.max(0, (GROUND - w.y) / w.speed) })).sort((a, b) => a.secs - b.secs);
+    return [
+      `${state === 'paused' ? 'Paused (press Escape to resume)' : 'Playing'}: ${stats}`,
+      target ? `Locked on "${target.text}". Letters still to type: ${target.text.slice(target.done)}` : 'Not locked on a word. Type any falling word.',
+      list.length ? 'Falling words, soonest to land first:' : 'No words falling right now.',
+      ...list.map(({ w, secs }) => `${w.text} - lands in ${Math.ceil(secs)}s${w === target ? ' (locked on)' : ''}`),
+    ];
+  });
+
   reset();
   Versus.attach({
     ui,

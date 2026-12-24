@@ -537,4 +537,25 @@
     },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!grid || state === 'ready') return ['No game started yet.'];
+    const NAME = ['red', 'blue', 'green', 'yellow', 'purple', 'teal'];
+    const mark = o => (o.k === PRISM ? '*' : 'RBGYPT'[o.k]) + (o.special === 'blast' ? '+' : ' ');
+    const spot = (r, c) => ({ x: c * CELL, y: r * CELL, w: CELL, h: CELL });
+    const idle = state === 'playing' && phase === 'idle';
+    return {
+      lines: [
+        idle ? 'Ready for a swap.' : state === 'playing' ? 'Crystals are still moving.' : 'Not in play.',
+        flow > 0 && `Flow ×${flowMult().toFixed(2)}.`,
+        'R = red, B = blue, G = green, Y = yellow, P = purple, T = teal, + = blast crystal, * = prism (swap it with any crystal to clear that colour):',
+        ...grid.map(row => row.map(mark).join(' ').trimEnd()),
+        at.grid(0, 0, CELL, CELL),
+        'To swap two neighbours, click one and then the other. A swap must line up three or more of a colour.',
+        selected && `Selected: column ${selected.c + 1}, row ${selected.r + 1}.`,
+      ],
+      buttons: idle ? grid.flatMap((row, r) => row.map((o, c) => ({ label: `${o.k === PRISM ? 'Prism' : NAME[o.k]} column ${c + 1} row ${r + 1}`, ...spot(r, c) }))) : [],
+    };
+  });
 })();

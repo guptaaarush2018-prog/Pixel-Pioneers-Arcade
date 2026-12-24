@@ -477,4 +477,22 @@
   reset();
   showIntro();
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], () => {
+    if (state === 'ready') return ['No game started yet.'];
+    const spot = p => `(${p.x + 1}, ${p.y + 1})`;
+    const NAME = { orb: 'orb', gold: 'gold orb', prism: 'ghost prism', clock: 'slow-mo clock', magnet: 'magnet', frenzy: 'feeding frenzy', shatter: 'rock shatterer' };
+    const heading = Object.keys(Arcade.VEC).find(k => same(Arcade.VEC[k], dir));
+    const active = [['ghost', phaseUntil], ['slow-mo', slowUntil], ['magnet', magnetUntil]].filter(([, u]) => time < u).map(([k, u]) => `${k} ${Math.ceil((u - time) / 1000)} s`);
+    return [
+      `${state === 'playing' ? 'In play' : 'Not in play'}. Places are (column, row), from (1, 1) at the top left to (${COLS}, ${ROWS}). The edges wrap around.`,
+      `Head at ${spot(snake[0])}, moving ${heading}, one square every ${Math.round(stepMs)} ms. Length ${snake.length}. Combo x${combo}.`,
+      `Food: ${pellets.map(p => `${NAME[p.type]} at ${spot(p)}`).join(', ') || 'none'}.`,
+      `Rocks: ${rocks.map(spot).join(' ') || 'none'}.`,
+      active.length > 0 && `Active: ${active.join(', ')}.`,
+      `Body from head to tail: ${snake.map(spot).join(' ')}.`,
+      'Arrow keys steer. P pauses.',
+    ];
+  });
 })();

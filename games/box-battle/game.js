@@ -456,4 +456,29 @@
   const invite = Relay.takeInvite();
   if (invite) goOnline('public', invite);
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (state === 'menu') return ['No game started yet.'];
+    const dot = (c, r) => 'ABCDEF'[c] + (r + 1);
+    const rows = [`    ${[...'ABCDEF'].join('   ')}`];
+    for (let r = 0; r < DOTS; r++) {
+      rows.push(`${r + 1}   ${Array.from({ length: DOTS }, (_, c) => (c < SIZE ? (lines[r * SIZE + c] === -1 ? '+   ' : '+---') : '+')).join('')}`);
+      if (r < SIZE) rows.push(`    ${Array.from({ length: DOTS }, (_, c) => (lines[H_LINES + r * DOTS + c] === -1 ? ' ' : '|') + (c < SIZE ? ` ${boxes[r * SIZE + c] === -1 ? ' ' : boxes[r * SIZE + c] + 1} ` : '')).join('')}`);
+    }
+    const free = myTurn() && !(room?.pending >= 0) ? lines.map((v, i) => (v === -1 ? i : -1)).filter(i => i >= 0) : [];
+    const name = i => { const [c1, r1, c2, r2] = lineEnds(i); return `${dot(c1, r1)}-${dot(c2, r2)}`; };
+    const mid = i => { const [c1, r1, c2, r2] = lineEnds(i); return { x: MARGIN + ((c1 + c2) / 2) * GAP - 18, y: MARGIN + ((r1 + r2) / 2) * GAP - 18, w: 36, h: 36 }; };
+    return {
+      lines: [
+        state === 'playing' ? `${mode === 'local' || !myTurn() ? `${names[turn]}'s turn` : 'Your turn'}.` : 'Game over.',
+        `Boxes: ${names[0]} ${scores[0]} (marked 1), ${names[1]} ${scores[1]} (marked 2).`,
+        'Dots are named by column letter and row number:',
+        ...rows,
+        lastLine >= 0 && `Last line drawn: ${name(lastLine)}.`,
+        free.length > 0 && `Click a line that isn't drawn yet to draw it. Dot ${at.grid(MARGIN - GAP / 2, MARGIN - GAP / 2, GAP, GAP, 'A1').replace(/square/g, 'dot')} A line is halfway between its two dots.`,
+      ],
+      buttons: free.map(i => ({ label: `Draw line ${name(i)}`, ...mid(i) })),
+    };
+  });
 })();

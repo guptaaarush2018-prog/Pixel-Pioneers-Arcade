@@ -986,4 +986,27 @@
   const invite = Relay.takeInvite();
   if (invite) goOnline('public', invite);
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!st || state === 'menu') return ['No game started yet.'];
+    const over = state === 'dying' || (state === 'over' && lost) || state === 'winning';
+    const show = i => (st[i] === 1 ? (num[i] ? String(num[i]) : '.') : st[i] === 3 || (over && mine[i] && !flag[i]) ? '*' : flag[i] ? 'F' : '#');
+    const race = mode === 'bot' || mode === 'online';
+    const part = f => `${Math.round(f * 100)}%`;
+    return {
+      lines: [
+        `${state === 'playing' ? 'In play' : over ? (state === 'winning' ? 'Cleared!' : 'You hit a mine') : 'Not in play'}. Board ${w} wide and ${h} high, ${total} mines, ${flags} flags placed, ${opened} of ${n - total} safe squares open.`,
+        lockT > 0 && `You hit a mine: locked for ${Math.ceil(lockT)} s.`,
+        race && `Race: you ${part(opened / Math.max(1, safeTotal))}, rival ${part(rival.filled / Math.max(1, rival.total))}.`,
+        '# = closed, F = flag, . = open with no mines next to it, 1-8 = mines touching that square, * = mine:',
+        ...Array.from({ length: h }, (_, r) => Array.from({ length: w }, (_, c) => show(r * w + c)).join(' ')),
+        at.grid(ox, oy, cs, cs),
+        `Click a closed square to ${tool}, right-click to flag. Clicking a number with all its flags placed opens the squares around it. Keys: arrows move the marker (${cur >= 0 ? `now at column ${cur % w + 1}, row ${Math.floor(cur / w) + 1}` : 'starts in the middle'}), Space digs, F flags.`,
+      ],
+      // Bigger boards would mean hundreds of buttons; those are played by position or with the keys.
+      buttons: canPlay() && n <= 100 ? Array.from(st, (v, i) => i).filter(i => !st[i])
+        .map(i => ({ label: `${flag[i] ? 'Flagged' : 'Closed'} square column ${i % w + 1} row ${Math.floor(i / w) + 1}`, x: ox + (i % w) * cs, y: oy + Math.floor(i / w) * cs, w: cs, h: cs })) : [],
+    };
+  });
 })();

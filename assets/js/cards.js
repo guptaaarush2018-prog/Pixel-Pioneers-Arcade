@@ -57,7 +57,18 @@ const Cards = (() => {
     return card;
   }
 
-  function draw(ctx, card, { faceDown = false, lift = 0, glow = false, dim = false } = {}) {
+  // A page can hold an older cached arcade.js for a few minutes after an update, hence the check.
+  const drawAs = Arcade.drawAs || ((ctx, label, x, y, fn) => fn());
+
+  function draw(ctx, card, opts = {}) {
+    const now = performance.now();
+    if (now < (card.at || 0)) return false;
+    const hidden = opts.faceDown || now - (card.at || 0) < 260;
+    const name = (hidden ? 'face-down card' : label(card)) + (opts.glow ? ' (highlighted)' : '');
+    return drawAs(ctx, name, card.x + W / 2, card.y + H / 2, () => paint(ctx, card, opts));
+  }
+
+  function paint(ctx, card, { faceDown = false, lift = 0, glow = false, dim = false } = {}) {
     const now = performance.now();
     const k = Math.min(1, Math.max(0, (now - (card.at || 0)) / 260));
     if (now < (card.at || 0)) return false;

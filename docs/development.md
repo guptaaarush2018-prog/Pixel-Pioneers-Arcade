@@ -14,6 +14,8 @@ The two first-person games share [`assets/js/gl3d.js`](../assets/js/gl3d.js), a 
 
 Games that want more polish than flat shapes can load [`assets/js/gfx.js`](../assets/js/gfx.js) after `arcade.js`: colour shading, soft shadows, fake-3D boxes and extruded vehicles, outlined text, HUD cards and bars, particles, floating "+$" popups, screen shake, easing and pre-rendered sprites. Timber Haul and Sweet Works are built on it, and Taco Truck Tycoon uses it for its scenery. Its effects never call `Math.random`, so they're safe in online duels.
 
+Canvas pictures can't be read by screen readers or by AI agents that drive a browser, so every game page keeps a hidden text copy of its screen in `#screen-text`. By default `arcade.js` collects the words the game draws on its canvas, along with their page positions. That's enough for card tables and menus, but not for a board made of shapes, so those games describe themselves with `Arcade.describe(canvas, [W, H], fn)`. The function returns the lines to show, and it can also return buttons, which become invisible elements that a tool can click. Mouse clicks and the Tab key pass them by. Only describe what the player can see, never a face-down card, a hidden mine or an enemy ship.
+
 The four card tables share one wallet of pretend chips (`ppa:chips` in localStorage). Chips can't be bought; anyone who runs out is given a fresh stack. A table's score is the most chips held during a session.
 
 ## Social and rewards
@@ -115,6 +117,7 @@ Scores are still reported by each browser, so a determined player could post a f
 1. Create `games/<id>/` with an `index.html` (copy one from another game and set `data-game="<id>"` on `<body>`), a `game.js`, and a 16:10 `thumb.svg`. (A game hosted elsewhere only needs a catalog entry with `url`, `thumb` and `by`.)
 2. Add an entry to [`assets/js/catalog.js`](../assets/js/catalog.js) with a title, genre, description, and three medal `goals`.
 3. In `game.js`, end each run with `Arcade.finish(ui, { score, onAction: start })`. That saves the best score, counts the play, checks achievements, and posts to the global leaderboard.
+4. If the game draws its board as shapes, add an `Arcade.describe` call at the end of `game.js` ([`gravity-four`](../games/gravity-four/game.js) is a short one to copy). `node tools/smoke-all/run.mjs --only=<id> --text=<dir>` saves the text so you can read it.
 
 Shared helpers live in [`assets/js/arcade.js`](../assets/js/arcade.js) (canvas, input, overlay, sound, profile, achievements), [`assets/js/online.js`](../assets/js/online.js) (leaderboards, presence, lobby, ghosts), [`assets/js/relay.js`](../assets/js/relay.js) (real-time 1v1 over the relay), [`assets/js/versus.js`](../assets/js/versus.js) (online score duels), [`assets/js/live.js`](../assets/js/live.js) (menus and rooms for real-time 2-player modes) and [`assets/js/cards.js`](../assets/js/cards.js) (chip wallet and card drawing).
 

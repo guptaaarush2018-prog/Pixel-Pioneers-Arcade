@@ -381,6 +381,37 @@
     Gfx.text(ctx, '★', c.x + Cards.W - 12, c.y + 14, { size: up ? 16 : 13, color: '#ffd84d', width: 3 });
   }
 
+  // The table as text, plus a see-through button on each face-up card, for screen readers and AI
+  // agents (see Arcade.describe). Face-down cards and the stock stay secret.
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!table) return [`No cards dealt yet. Chips ${money(Cards.chips())}, stake ${money(bet)}. Pick a stake, then press Deal.`];
+    const note = msg && performance.now() - msg.at < 2500 ? msg.text : '';
+    const said = i => `${Cards.label(table[i])}${gold.has(i) ? ' (golden)' : ''}`;
+    const up = table.map((c, i) => (c && exposed(i) ? i : -1)).filter(i => i >= 0);
+    const can = new Set(state === 'play' ? playable() : []);
+    const names = ['Peaks', 'Second row', 'Third row', 'Bottom row'];
+    const rows = names.map((name, r) => {
+      const cards = LAYOUT.map((l, i) => i).filter(i => LAYOUT[i].row === r)
+        .map(i => (!table[i] ? 'gone' : exposed(i) ? said(i) : gold.has(i) ? 'face-down (golden)' : 'face-down'));
+      return `${name}, left to right: ${cards.join(', ')}`;
+    });
+    const spot = i => at(pos(i).x, pos(i).y, Cards.W, Cards.H);
+    return {
+      lines: [
+        state === 'play' ? 'Deal in progress.' : 'Deal over. Pick a stake and press Deal for another.',
+        note,
+        `Pile card to match: ${Cards.label(top())}. ${wildOn ? 'Wild is on: any face-up card fits.' : 'A card fits if it is one higher or lower; kings and aces connect.'}`,
+        `Cards you can take now: ${can.size ? [...can].map(i => `${said(i)} at ${spot(i)}`).join(', ') : 'none'}`,
+        `Other face-up cards: ${up.filter(i => !can.has(i)).map(said).join(', ') || 'none'}`,
+        ...rows,
+        `Stock: ${stock.length} cards left${stock.length ? ` at ${at(STOCK.x, STOCK.y, Cards.W, Cards.H)}` : ''}.${peekOn && stock.length ? ` Peek shows the next one: ${Cards.label(stock[stock.length - 1])}.` : ''}`,
+        `Combo x${combo}. Won this deal ${money(won)}. Peaks cleared ${peaks} of 3. Golden cards left ${gold.size}. Powers: Wild ${powers.wild}, Peek ${powers.peek}.`,
+        `Chips ${money(Cards.chips())}, stake ${money(bet)}.`,
+      ],
+      buttons: [...can].map(i => ({ label: `Take ${said(i)}`, ...pos(i), w: Cards.W, h: Cards.H, press: () => take(i) })),
+    };
+  });
+
   if (Cards.chips() < BETS[0]) Cards.bailout();
   render();
   ui.show({

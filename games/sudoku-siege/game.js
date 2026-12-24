@@ -617,4 +617,33 @@
   const invite = Relay.takeInvite();
   if (invite) goOnline('public', invite);
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!cells || state === 'menu') return ['No game started yet.'];
+    const spot = i => `column ${colOf(i) + 1} row ${rowOf(i) + 1}`;
+    const all = [...Array(81).keys()];
+    const show = i => (fogged(i) ? '~' : cells[i] || '.');
+    const rows = Array.from({ length: 9 }, (_, r) => [0, 3, 6].map(c => [0, 1, 2].map(k => show(r * 9 + c + k)).join(' ')).join(' | '));
+    const bad = all.filter(i => wrong[i] && !fogged(i)), noted = all.filter(i => notes[i] && !cells[i] && !fogged(i));
+    const play = state === 'playing';
+    return {
+      lines: [
+        play ? 'In play.' : state === 'waiting' ? 'Checking who finished first.' : 'Not in play.',
+        mode !== 'solo' && `Race: you ${Math.round((filledRight() / rival.total) * 100)}%, rival ${Math.round((rival.filled / rival.total) * 100)}%.`,
+        lockT > 0 && `Wrong number, locked for ${lockT.toFixed(1)} s.`,
+        `. = empty${fog ? `, ~ = fogged for ${Math.ceil(fog.t)} s` : ''}:`,
+        ...rows.flatMap((r, i) => (i && i % 3 === 0 ? ['------+-------+------', r] : [r])),
+        bad.length > 0 && `Marked wrong: ${bad.map(i => `${cells[i]} at ${spot(i)}`).join(', ')}.`,
+        noted.length > 0 && `Notes: ${noted.map(i => `${spot(i)}: ${[1, 2, 3, 4, 5, 6, 7, 8, 9].filter(d => notes[i] & (1 << d)).join('')}`).join(', ')}.`,
+        sel >= 0 && `Selected: ${spot(sel)}. Note mode is ${noteMode ? 'on' : 'off'}.`,
+        at.grid(BX, BY, CELL, CELL),
+        'Click a square or use the arrow keys to select it, then type 1 to 9. Backspace erases, N switches note mode.',
+      ],
+      buttons: play ? [
+        ...all.filter(i => !puzzle[i] && i !== sel).map(i => ({ label: `Select ${spot(i)}`, x: BX + colOf(i) * CELL, y: BY + rowOf(i) * CELL, w: CELL, h: CELL })),
+        ...padKeys.map(({ d, ...box }) => ({ label: d === 'notes' ? 'Switch note mode' : d ? `Enter ${d}` : 'Erase', ...box })),
+      ] : [],
+    };
+  });
 })();

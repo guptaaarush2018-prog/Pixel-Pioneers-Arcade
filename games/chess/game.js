@@ -1290,4 +1290,56 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!g || state === 'menu') return ['No game started yet.'];
+    const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king', a: 'Amazon' };
+    const side = c => (c === 'w' ? 'White' : 'Black');
+    const said = i => `${PIECE[typeOf(g.b[i])]} ${sqName(i)}`;
+    const now = performance.now();
+    const can = state === 'puzzle' ? pz && !pz.locked && !pz.solved : state === 'playing' && Match.mine(playerOf(g.turn));
+    const kids = can ? children(g) : [];
+    const from = [...new Set(kids.map(k => k.m.f))];
+    const targets = sel >= 0 ? [...new Set(kids.filter(k => k.m.f === sel).map(k => k.m.t))] : [];
+    const sq = i => ({ x: sqPos(i)[0], y: sqPos(i)[1], w: SQ, h: SQ });
+    const order = flipped() ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+    const time = ms => `${Math.floor(Math.ceil(ms / 1000) / 60)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`;
+    const lines = [];
+    if (mode === 'puzzle' && pz) {
+      lines.push(`Puzzle: ${side(pz.color)} to move, ${isMatePuzzle() ? THEME_NAME[pz.p.theme] : 'win material'}.${pz.solved ? ' Solved!' : ''}`,
+        run ? `Puzzle Rush: ${run.solved} solved, ${run.strikes} of ${STRIKES} strikes, ${time(rushLeft())} left.` : `Puzzle rating ${pz.p.rating}, yours ${prog.rating}.`,
+        pz.msg && now < pz.msg.until && pz.msg.text);
+      if (pz.hint && !pz.solved) {
+        const m = solutionMove();
+        lines.push(`Hint: move the ${said(m.f)}${pz.hintShown > 1 || pz.hint > 1 ? ` to ${sqName(m.t)}` : ''}.`);
+      }
+    } else {
+      lines.push(state === 'playing' ? `${side(g.turn)} to move (${Match.mine(playerOf(g.turn)) && mode !== 'local' ? 'your turn' : names[playerOf(g.turn)]}).` : `Game over. ${endWhy}`,
+        g.variant === 'crystal' && `Crystals on ${g.crystals.map(sqName).join(', ') || 'no squares'}. A piece that lands on one levels up.`,
+        times && `Clocks: White ${time(timeLeft('w'))}, Black ${time(timeLeft('b'))}.`);
+    }
+    lines.push(inCheck(g) && `${side(g.turn)} is in check.`,
+      last && `Last move: ${sqName(last.f)} to ${sqName(last.t)}.`,
+      'Capitals are White, small letters are Black, A is an Amazon (queen + knight), . is empty:',
+      ...order.map(r => `${8 - r}  ${order.map(c => g.b[r * 8 + c]).join(' ')}`),
+      `   ${order.map(c => 'abcdefgh'[c]).join(' ')}`,
+      at.grid(...sqPos(order[0] * 9), SQ, SQ, sqName(order[0] * 9)));
+    if (promoting) {
+      return {
+        lines: [...lines, `Pick what the pawn becomes: ${promoBoxes().map(b => `${PIECE[b.t]} at ${at(b.x, b.y, SQ, SQ)}`).join(', ')}.`],
+        buttons: promoBoxes().map(b => ({ label: `Promote to ${PIECE[b.t]}`, x: b.x, y: b.y, w: SQ, h: SQ })),
+      };
+    }
+    lines.push(can && 'To move, click one of your pieces and then the square it goes to.',
+      targets.length > 0 && `Selected: ${said(sel)}. It can go to ${targets.map(sqName).join(', ')}.`,
+      can && `Legal moves: ${from.map(f => `${said(f)} to ${[...new Set(kids.filter(k => k.m.f === f).map(k => sqName(k.m.t)))].join(' ')}`).join('; ')}.`);
+    return {
+      lines,
+      buttons: [
+        ...targets.map(t => ({ label: `Move to ${sqName(t)}`, ...sq(t) })),
+        ...from.filter(f => f !== sel).map(f => ({ label: `Pick up ${said(f)}`, ...sq(f) })),
+      ],
+    };
+  });
 })();

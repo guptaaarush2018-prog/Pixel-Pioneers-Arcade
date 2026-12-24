@@ -639,6 +639,156 @@ const Arcade = (() => {
     });
   });
 
+  // ---------- Screen text ----------
+  // Canvas pictures can't be read by screen readers or by AI agents driving the browser, so every
+  // game page also keeps an invisible text copy of its canvas in #screen-text. A game can say what
+  // is on screen with Arcade.describe; for the rest, the words drawn on the canvas are collected.
+  // It isn't a live region, so screen readers don't announce every change.
+
+  let describer = null, textBox = null, picked = null, grouped = false;
+
+  // fn returns { lines, buttons }, or just the lines. A button is { label, x, y, w, h, press } in the
+  // game's own canvas units (pass those as `size`, e.g. [900, 560]). It becomes a transparent button
+  // over that spot, for tools that click by element. Real mouse clicks and Tab pass straight by it.
+  // Without `press`, it does what a mouse click on the middle of that spot would do.
+  // (Not opacity: 0, which those tools take to mean hidden.)
+  // Only describe what a player can see: never a face-down card or an opponent's hand.
+  function describe(canvas, size, fn) {
+    describer = { canvas, size, fn };
+    refreshText();
+  }
+
+  function screenTextBox() {
+    if (textBox) return textBox;
+    textBox = document.createElement('section');
+    textBox.id = 'screen-text';
+    textBox.setAttribute('aria-label', 'Game screen as text');
+    // Styled here, not in arcade.css, so an old cached stylesheet can't leave it showing.
+    textBox.style.cssText = 'position:absolute;left:0;top:0;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:pre;pointer-events:none';
+    (document.querySelector('main') || document.body).appendChild(textBox);
+    return textBox;
+  }
+
+  function setText(lines) {
+    const text = lines.filter(Boolean).join('\n');
+    if (screenTextBox().textContent !== text) textBox.textContent = text;
+  }
+
+  // Page position of the middle of a canvas-unit box, for tools that click by coordinates.
+  function pagePoint(x, y, w = 0, h = 0) {
+    const r = describer.canvas.getBoundingClientRect();
+    return `(${Math.round(r.left + ((x + w / 2) / describer.size[0]) * r.width)}, ${Math.round(r.top + ((y + h / 2) / describer.size[1]) * r.height)})`;
+  }
+
+  // For evenly spaced boards: where the first square is and how far apart the rest are. x, y, w and h
+  // are that square's box in canvas units.
+  pagePoint.grid = (x, y, w, h, first = 'Column 1, row 1') => {
+    const r = describer.canvas.getBoundingClientRect();
+    const dx = (w / describer.size[0]) * r.width, dy = (h / describer.size[1]) * r.height;
+    return `${first} is at page position ${pagePoint(x, y, w, h)}. Each square to the right adds ${+dx.toFixed(1)} to x, each square down adds ${+dy.toFixed(1)} to y.`;
+  };
+
+  function clickCanvas({ x, y, w, h }) {
+    const c = describer.canvas, r = c.getBoundingClientRect();
+    const at = {
+      clientX: r.left + ((x + w / 2) / describer.size[0]) * r.width,
+      clientY: r.top + ((y + h / 2) / describer.size[1]) * r.height,
+      pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true,
+    };
+    c.setPointerCapture = () => {}; // capturing throws for a pointer that isn't really down
+    try {
+      for (const type of ['pointermove', 'pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(type, at));
+    } finally { delete c.setPointerCapture; }
+  }
+
+  const hotspots = [];
+  function setButtons(list) {
+    const c = describer.canvas;
+    const kx = c.offsetWidth / describer.size[0], ky = c.offsetHeight / describer.size[1];
+    list.forEach((b, i) => {
+      let el = hotspots[i];
+      if (!el) {
+        el = hotspots[i] = document.createElement('button');
+        el.type = 'button';
+        el.tabIndex = -1;
+        el.className = 'screen-hotspot';
+        el.addEventListener('click', () => { el.press(); refreshText(); });
+        c.parentElement.appendChild(el);
+      }
+      el.press = b.press || (() => clickCanvas(b));
+      if (el.getAttribute('aria-label') !== b.label) el.setAttribute('aria-label', b.label);
+      const css = `position:absolute;appearance:none;background:none;color:transparent;border:0;outline:0;padding:0;margin:0;pointer-events:none;left:${Math.round(c.offsetLeft + b.x * kx)}px;top:${Math.round(c.offsetTop + b.y * ky)}px;width:${Math.round(b.w * kx)}px;height:${Math.round(b.h * ky)}px`;
+      if (el.css !== css) el.style.cssText = el.css = css;
+    });
+    while (hotspots.length > list.length) hotspots.pop().remove();
+  }
+
+  function refreshText() {
+    if (!describer) return;
+    const out = describer.fn(pagePoint) || [];
+    setText(out.lines || out);
+    const covered = document.getElementById('overlay')?.hidden === false;
+    setButtons(covered ? [] : out.buttons || []);
+  }
+
+  // Collecting: twice a second, note every fillText on a visible canvas for one frame.
+  if (gameId) {
+    let waiting = false;
+    const proto = CanvasRenderingContext2D.prototype, fillText = proto.fillText;
+    proto.fillText = function (str, x, y, ...rest) {
+      if (picked && this.canvas.isConnected && this.globalAlpha > 0.05) notePick(this, String(str), x, y);
+      return fillText.call(this, str, x, y, ...rest);
+    };
+    setInterval(() => {
+      if (describer) return refreshText();
+      if (document.hidden || waiting) return; // a slow frame can outlast the timer
+      waiting = true;
+      requestAnimationFrame(() => {
+        picked = [];
+        requestAnimationFrame(() => {
+          const items = picked;
+          picked = null;
+          waiting = false;
+          setText(pickedLines(items));
+        });
+      });
+    }, 500);
+  }
+
+  function notePick(ctx, str, x, y) {
+    if (grouped || !str.trim()) return;
+    const m = ctx.getTransform(), c = ctx.canvas, r = c.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const px = r.left + ((m.a * x + m.c * y + m.e) / c.width) * r.width;
+    const py = r.top + ((m.b * x + m.d * y + m.f) / c.height) * r.height;
+    if (px < r.left - 40 || px > r.right + 40 || py < r.top - 10 || py > r.bottom + 10) return;
+    // Text is often drawn twice, once as its own shadow.
+    if (picked.some(p => p.str === str && Math.abs(p.x - px) < 6 && Math.abs(p.y - py) < 6)) return;
+    picked.push({ str, x: Math.round(px), y: Math.round(py) });
+  }
+
+  // Reading order: rows from top to bottom, each left to right.
+  function pickedLines(items) {
+    if (!items.length) return [];
+    items.sort((a, b) => a.y - b.y || a.x - b.x);
+    const rows = [];
+    for (const it of items.slice(0, 250)) {
+      const row = rows[rows.length - 1];
+      if (row && it.y - row[0].y < 8) row.push(it); else rows.push([it]);
+    }
+    return ['Text drawn on the game screen, with page positions:',
+      ...rows.map(r => r.sort((a, b) => a.x - b.x).map(p => `${p.str.trim()} (${p.x}, ${p.y})`).join(' | '))];
+  }
+
+  // For things drawn from several pieces of text, like a playing card: notes `label` once in place
+  // of whatever fn draws.
+  function drawAs(ctx, label, x, y, fn) {
+    if (!picked) return fn();
+    if (ctx.canvas.isConnected) notePick(ctx, label, x, y);
+    grouped = true;
+    try { return fn(); } finally { grouped = false; }
+  }
+
   const rand = (a, b) => a + Math.random() * (b - a);
   const randInt = (a, b) => Math.floor(rand(a, b + 1));
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -646,7 +796,7 @@ const Arcade = (() => {
   document.addEventListener('DOMContentLoaded', checkAchievements);
 
   return {
-    load, save, getBest, submitScore, setupCanvas, makeLayer, DIRS, VEC, onSwipe, onBlur, overlay, tone, rand, randInt, pick,
+    load, save, getBest, submitScore, setupCanvas, makeLayer, describe, drawAs, DIRS, VEC, onSwipe, onBlur, overlay, tone, rand, randInt, pick,
     gameId, profile, setName, randomName, randomId, onSave, stats, flag, achievementList, unlocked, finish, countPlay, toast,
     SHOP, tickets, addTickets, equipped, equip, owned, daily, DAILY_REWARD, DAILY_BONUS,
     isAdmin, setScoreSource, commandUsed: () => tainted,

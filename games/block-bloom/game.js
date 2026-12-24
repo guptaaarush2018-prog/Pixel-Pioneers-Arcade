@@ -676,4 +676,32 @@
     },
   });
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (state === 'ready') return ['No game started yet.'];
+    const pieces = tray.flatMap((p, i) => {
+      if (!p) return [`Piece ${i + 1}: already placed.`];
+      const rows = Array.from({ length: p.h }, (_, y) => Array.from({ length: p.w }, (_, x) => {
+        const k = p.cells.findIndex(c => c[0] === x && c[1] === y);
+        return k < 0 ? '.' : k === p.gem ? 'G' : '#';
+      }).join(' '));
+      return [`Piece ${i + 1}, ${p.w} wide and ${p.h} high, at ${at(SLOT_W * i, TRAY_Y, SLOT_W, TRAY_H)}${fitsAnywhere(p) ? '' : ' (fits nowhere right now)'}:`, ...rows];
+    });
+    const held = kb && tray[kb.i];
+    return {
+      lines: [
+        state === 'playing' ? 'In play.' : 'Game over.',
+        stuck && state === 'playing' && 'No piece fits. Use a shuffle.',
+        '# = block, G = block with a gem, . = empty. Fill a whole row or column to clear it:',
+        ...board.map(row => row.map(b => (!b ? '.' : b.gem ? 'G' : '#')).join(' ')),
+        at.grid(BX, BY, CELL, CELL),
+        ...pieces,
+        `Score ${score}. Combo ${combo}. Shuffles left ${shuffles}.`,
+        'Keys: 1, 2 or 3 picks up a piece, arrows move it, Enter places it, Escape puts it back, S shuffles for new pieces. Or drag a piece onto the board.',
+        held && `Holding piece ${kb.i + 1} with its top left at column ${kb.gx + 1}, row ${kb.gy + 1}. It ${fits(held, kb.gx, kb.gy) ? 'fits' : "doesn't fit"} there.`,
+      ],
+      buttons: state === 'playing' && shuffles > 0 ? [{ label: 'Shuffle pieces', ...SHUF }] : [],
+    };
+  });
 })();

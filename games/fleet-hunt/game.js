@@ -485,4 +485,30 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // The screen as text, for screen readers and AI agents (see Arcade.describe).
+  Arcade.describe?.(canvas, [W, H], at => {
+    if (!fleet || phase === 'menu') return ['No game started yet.'];
+    const sq = i => 'ABCDEFGHIJ'[i % N] + (Math.floor(i / N) + 1);
+    const map = f => [`   ${[...'ABCDEFGHIJ'].join(' ')}`, ...Array.from({ length: N }, (_, r) => `${String(r + 1).padStart(2)} ${Array.from({ length: N }, (_, c) => f(r * N + c)).join(' ')}`)];
+    const ours = new Set(fleet.flatMap(cellsOf));
+    const can = myTurn();
+    const open = can ? [...Array(N * N).keys()].filter(i => !view[i]) : [];
+    return {
+      lines: [
+        phase === 'place' ? (ready ? 'Waiting for your opponent to place their fleet.' : 'Place your fleet: drag a ship to move it, click it to turn it, then press Ready to battle.')
+          : phase !== 'battle' ? 'Battle over.' : waiting ? 'Firing...' : can ? `Your turn. Tool: ${{ shot: 'single shot', sonar: 'sonar (counts ship squares in a 3 by 3 area)', strike: 'airstrike (a plus of 5 squares)' }[tool]}.` : `${names[1 - me]}'s turn.`,
+        ...log.map(l => l.text),
+        'Enemy waters. . = not tried, o = miss, X = hit, S = sunk ship:',
+        ...map(i => '.oXS'[view[i]]),
+        ...sonars.map(s => `Sonar around ${sq(s.center)} found ${s.count} ship squares.`),
+        at.grid(GRIDS[1].x, GRIDS[1].y, CELL, CELL, 'A1 in enemy waters'),
+        'Your waters. # = your ship, X = ship square that was hit, o = their miss, . = water:',
+        ...map(i => (incoming[i] ? (ours.has(i) ? 'X' : 'o') : ours.has(i) ? '#' : '.')),
+        phase === 'place' && !ready && `${at.grid(GRIDS[0].x, GRIDS[0].y, CELL, CELL, 'A1 in your waters')} Ships: ${fleet.map((s, k) => `${NAMES[k]} ${sq(cellsOf(s)[0])}-${sq(cellsOf(s)[s.len - 1])}`).join(', ')}.`,
+        Match.label(),
+      ],
+      buttons: open.map(i => ({ label: `Fire at ${sq(i)}`, x: GRIDS[1].x + (i % N) * CELL, y: GRIDS[1].y + Math.floor(i / N) * CELL, w: CELL, h: CELL })),
+    };
+  });
 })();
