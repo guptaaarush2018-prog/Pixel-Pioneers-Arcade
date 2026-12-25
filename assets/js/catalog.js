@@ -174,7 +174,7 @@ window.CATALOG = [
     id: 'pocket-racer',
     title: 'Pocket Racer',
     genre: 'Racing',
-    desc: "A full racing game: an eight-cup career, 48 tracks, 22 cars to unlock, Knockout, Checkpoint Chase, Coin Rush, Drift King and Comeback modes, championship tournaments, slipstream boost, time trials against world-record and friends' ghosts with per-track leaderboards, a track builder, and live online races. Records only count on boost-free, overtake-free runs.",
+    desc: "A full racing game: an eight-cup career, 53 tracks, 22 cars to unlock, Knockout, Checkpoint Chase, Coin Rush, Drift King and Comeback modes, championship tournaments, slipstream boost, perfect launches off the lights, time trials against world-record and friends' ghosts with per-track leaderboards, a track builder, and live online races. Records only count on boost-free, overtake-free runs.",
     goals: [1200, 1800, 2300],
     online: 'live',
     relay: 'racer',

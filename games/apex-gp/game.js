@@ -235,6 +235,7 @@ const ApexRace = (() => {
     player.ghostRec = [];
     fx.clear();
     Sports.clearSting();
+    gasAt = null; launchWatch = 0;
     raceT = 0; lightsT = 0; finishT = 0; done = false; looking = false;
     goDelay = c.goDelay ?? 0.3 + Math.random() * 1.2;
     skyOff = farOff = midOff = 0;
@@ -618,14 +619,28 @@ const ApexRace = (() => {
     flash('LAP RESET', '#ffc53d');
   }
 
+  let gasAt = null, launchWatch = 0;
+  function launch() {
+    player.speed += MAX * 0.09;
+    flash('PERFECT LAUNCH', '#ffc53d', 1.4);
+    Sports.sfx.select();
+    shakeAmt = Math.max(shakeAmt, 3);
+  }
+
   function step(dt) {
     if (state === 'lights') {
       lightsT += dt;
-      if (lightsT > 4 + goDelay) { state = 'racing'; Sports.sfx.horn(); flash('GO!', '#3ddc84', 1); for (const c of cars) c.lapStart = 0; }
+      if (input.gas && gasAt === null) gasAt = lightsT;
+      if (lightsT > 4 + goDelay) {
+        state = 'racing'; Sports.sfx.horn(); flash('GO!', '#3ddc84', 1); for (const c of cars) c.lapStart = 0;
+        // Launch: first touch the throttle within 0.25s before the lights go out, or 0.3s after.
+        if (gasAt !== null && gasAt >= 4 + goDelay - 0.25) launch(); else if (gasAt === null) launchWatch = 0.3;
+      }
       updatePlayer(dt);
       return;
     }
     raceT += dt;
+    if (launchWatch > 0) { launchWatch -= dt; if (input.gas) { launchWatch = 0; launch(); } }
     // Weather: rain arrives in a storm; dusk turns to night past half distance.
     const prog = clamp((player.lapsDone + lapPos(player) / trackLen * (player.dist > 0 ? 1 : 0)) / laps, 0, 1);
     if (cfg.condNow === 'storm') wetTarget = prog > 0.35 ? 0.9 : 0;
@@ -701,6 +716,7 @@ const ApexRace = (() => {
         }
         const isBest = valid && lap <= c.best;
         if (solo()) fx.text(W / 2, H * 0.32, `${fmt(lap)}${!valid ? ' INVALID' : isBest ? ' BEST' : ''}`, !valid ? '#ff5d5d' : isBest ? '#b07aff' : '#ffffff', 30);
+        else if (valid && lap <= c.best && !cars.some(o => o !== c && o.best <= lap)) { fx.text(W / 2, H * 0.32, `FASTEST LAP ${fmt(lap)}`, '#b07aff', 30); if (lapsNow < laps) flash('FASTEST LAP', '#b07aff', 1.6); }
         else if (lapsNow < laps) fx.text(W / 2, H * 0.32, lapsNow === laps - 1 ? 'FINAL LAP' : `LAP ${lapsNow + 1}`, '#ffffff', 30);
         Sports.sfx.select();
       }

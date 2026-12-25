@@ -202,6 +202,9 @@
   const online = () => raceOnline;
   const keys = { up: false, down: false, left: false, right: false, boost: false };
   let touchGas = false, lastTouch = false;
+  // Launch: press the throttle in the last 0.4s before GO (or just after) for a short boost.
+  // Holding it from the start of the countdown gets you away normally, with no bonus.
+  let gasAt = null, launchWatch = 0;
   let demoT = 0;
 
   function makeCar(slot, spec) {
@@ -276,6 +279,8 @@
     drafting = false;
     overtakes = 0;
     raceBoostUsed = false;
+    gasAt = null;
+    launchWatch = 0;
     koTimer = KO_INTERVAL;
     koOut = false;
     chaseLeft = CHASE_START;
@@ -672,15 +677,27 @@
     }
   }
 
+  function launch() {
+    if (mode === 'demo' || mode === 'trial' || mode === 'drift' || player.ai) return;
+    player.padT = 1.1;
+    raceBoostUsed = true;
+    shake = Math.max(shake, 0.14);
+    banner('PERFECT LAUNCH', 'Great start');
+    Arcade.tone({ freq: 260, to: 1000, dur: 0.3, type: 'sawtooth', vol: 0.045 });
+    for (let i = 0; i < 8; i++) boostFlame();
+  }
+
   function update(dt) {
     if (countdown > 0) {
       const before = Math.ceil(countdown);
       countdown -= dt;
       const after = Math.ceil(countdown);
       if (after !== before && after > 0 && after <= 3) S.sfx.light();
+      if (gasAt === null && (keys.up || touchGas)) gasAt = Math.max(0, countdown);
       if (countdown <= 0) {
         S.sfx.go();
         banner('GO!');
+        if (gasAt !== null && gasAt <= 0.4) launch(); else launchWatch = gasAt === null ? 0.15 : 0;
         for (const car of cars) puff(car, 8, car.skin.smoke);
       }
       updateLights();
@@ -689,6 +706,10 @@
     }
     raceTime += dt;
     boosting = false;
+    if (launchWatch > 0) {
+      launchWatch -= dt;
+      if (keys.up || touchGas) { launchWatch = 0; launch(); }
+    }
     updateDraft(dt);
     updateLights();
 

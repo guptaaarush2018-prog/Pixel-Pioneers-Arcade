@@ -68,6 +68,13 @@ const RacerData = (() => {
     { id: 'magma', name: 'Magma Run', theme: 'volcano', points: [[400, 85], [590, 95], [720, 180], [690, 300], [730, 430], [590, 470], [480, 400], [400, 470], [250, 470], [100, 400], [80, 250], [180, 100]] },
     { id: 'voltage', name: 'Voltage Sprint', theme: 'night', points: [[400, 70], [670, 85], [730, 230], [680, 460], [500, 480], [400, 390], [300, 480], [120, 450], [70, 250], [180, 85]] },
   );
+  TRACKS.push(
+    { id: 'coralreef', name: 'Coral Reef', theme: 'coast', points: mirrored('coralcoast') },
+    { id: 'tidepool', name: 'Tidepool', theme: 'coast', points: turned('coralcoast') },
+    { id: 'lavaflow', name: 'Lava Flow', theme: 'volcano', points: mirrored('magma') },
+    { id: 'cinderpath', name: 'Cinder Path', theme: 'volcano', points: turned('magma') },
+    { id: 'overload', name: 'Overload', theme: 'night', points: mirrored('voltage') },
+  );
   // The six original tracks can also be driven the other way round (same start line).
   const reversed = t => ({ ...t, id: t.id + '-r', name: t.name + ' Reverse', points: [t.points[0], ...t.points.slice(1).reverse()], reverse: true });
   const ALL_TRACKS = [...TRACKS, ...TRACKS.slice(0, 6).map(reversed)];
