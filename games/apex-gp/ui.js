@@ -223,7 +223,7 @@
         ${btn('trial', '<b>Time trial</b><small>Race your ghost</small>', 'ax-mode')}
       </div>
       <div class="ax-row">${btn('garage', 'Garage &amp; shop')}${btn('trophies', `Trophies ${got}/${D.TROPHIES.length}`)}${btn('settings', 'Settings')}</div>
-      <p class="muted-note">${credits()} · <span class="kbd-only">↑ ↓ ← → or WASD · C camera · Q look back · R reset lap (practice) · P pause · F full screen</span><span class="touch-only">Steer, brake and gas buttons below; change touch controls in Settings</span></p>
+      <p class="muted-note">${credits()} · <span class="kbd-only">↑ ↓ ← → or WASD · C camera · Q look back · R reset lap (practice) · E pit stop (race) · P pause · F full screen</span><span class="touch-only">Steer, brake and gas buttons below; change touch controls in Settings</span></p>
     </div>`;
   }
   const titleActions = {

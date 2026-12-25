@@ -197,7 +197,7 @@ const ApexRace = (() => {
     return {
       ...entry, i, x: 0, speed: 0, dist: 0, off: 0, psi: 0, adv: 1, lapsDone: 0, lapStart: 0, best: Infinity, lapTimes: [],
       finished: false, finishT: 0, slip: 0, drs: false, drsOK: false, mistake: 0, prof: null,
-      clean: true, cleanLaps: 0, offT: 0, steer: 0,
+      clean: true, cleanLaps: 0, offT: 0, steer: 0, tyre: 1, pitT: 0, pitReq: false, pits: 0,
     };
   }
 
@@ -287,12 +287,18 @@ const ApexRace = (() => {
     if (bound('camera', e.code) && !e.repeat && state !== 'paused') cycleCam();
     if (bound('full', e.code) && !e.repeat) fullscreen();
     if (e.code === 'KeyR' && !e.repeat) skipLap();
+    if (e.code === 'KeyE' && !e.repeat) togglePit();
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     touchUsed = false;
     input.analog = false;
     readKeys();
   });
   window.addEventListener('keyup', e => { keys[e.code] = false; readKeys(); });
+  function togglePit() {
+    if (!player || state !== 'racing' || !tyresOn() || player.finished) return;
+    player.pitReq = !player.pitReq;
+    flash(player.pitReq ? 'PIT NEXT LAP' : 'PIT CANCELLED', player.pitReq ? '#3ddc84' : '#ffffff', 1.4);
+  }
   function cycleCam() {
     const order = ['chase', 'cockpit', 'top'];
     cam = order[(order.indexOf(cam) + 1) % 3];
@@ -315,12 +321,13 @@ const ApexRace = (() => {
       touch[k] = true; touchUsed = true; input.analog = false;
       if (k === 'cam') cycleCam();
       if (k === 'skip') skipLap();
+      if (k === 'pit') togglePit();
       if (k === 'pause') { if (state === 'paused') resume(); else pause(); }
       readKeys();
     });
     for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { touch[k] = false; readKeys(); });
   }
-  for (const [id, k] of [['t-left', 'left'], ['t-right', 'right'], ['t-brake', 'brake'], ['t-gas', 'gas'], ['t-cam', 'cam'], ['t-look', 'look'], ['t-skip', 'skip'], ['t-pause', 'pause']]) hold(id, k);
+  for (const [id, k] of [['t-left', 'left'], ['t-right', 'right'], ['t-brake', 'brake'], ['t-gas', 'gas'], ['t-cam', 'cam'], ['t-look', 'look'], ['t-skip', 'skip'], ['t-pit', 'pit'], ['t-pause', 'pause']]) hold(id, k);
   let joy = null;
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' || state === 'idle') return;
@@ -352,6 +359,22 @@ const ApexRace = (() => {
   const solo = () => cfg && cfg.session !== 'race' && cfg.session !== 'live';
   const flash = (text, color = '#ffffff', t = 1.6) => { msg = { text, color, t }; };
 
+  // ---------- Tyres and pit stops (races only) ----------
+  // Tyres wear with speed and cornering. Worn tyres lose grip and a little top speed. A stop on
+  // the line (P to ask for it, or the bots when they're worn) costs PIT_TIME and fits a new set.
+  const PIT_TIME = 2.6;
+  const tyresOn = () => cfg.session === 'race';
+  const tyreGrip = c => 1 - 0.2 * (1 - c.tyre);
+  function wearTyres(c, dt, load) {
+    if (!tyresOn() || state !== 'racing') return;
+    c.tyre = Math.max(0, c.tyre - dt * 0.0028 * (0.55 + 0.7 * c.speed / MAX + load) * (1 + wet * 0.1));
+    if (c.you && c.tyre < 0.2 && !c.warned) { c.warned = true; flash('TYRES WORN · PRESS P TO PIT', '#ff8a3d', 2.5); }
+  }
+  function pitStop(c) {
+    c.pitT = PIT_TIME; c.tyre = 1; c.pitReq = false; c.warned = false; c.pits++;
+    if (c.you) flash('PIT STOP · NEW TYRES', '#3ddc84', PIT_TIME);
+  }
+
   function updatePlayer(dt) {
     const p = player;
     const i = idxAt(p.dist), seg = segments[i];
@@ -374,12 +397,13 @@ const ApexRace = (() => {
     p.gas = gas;
 
     if (state === 'lights') { p.speed = 0; p.steerV = 0; p.psi = 0; p.adv = 1; return; }
+    if (p.pitT > 0) { p.pitT -= dt; p.speed = 0; p.steerV = 0; p.yawRate = 0; return; }
 
     // The wheel turns the car and nothing else does: in a bend you hold it in yourself, or
     // you go straight on off the road. Above a corner's speed, grip runs out and it washes wide.
     p.steerV = p.steerV || 0;
     p.steerV += (steer - p.steerV) * Math.min(1, dt * (Math.abs(steer) > Math.abs(p.steerV) ? 7 : 10));
-    const g = gripOf(p.perf, surface) * (Math.abs(p.x) > 1.12 ? 0.6 : 1);
+    const g = gripOf(p.perf, surface) * tyreGrip(p) * (Math.abs(p.x) > 1.12 ? 0.6 : 1);
     const vs = p.speed / SEG, yawMax = steerLock(p.speed, g);
     p.adv = advance(i, p.x, p.psi);
     p.yawRate = p.steerV * yawMax;
@@ -391,7 +415,8 @@ const ApexRace = (() => {
 
     // DRS: opens on its own in a zone if you're eligible; closes when you brake.
     updateDrs(p, i, brake);
-    const top = MAX * p.perf.top * (1 - wet * 0.04) * (p.drs ? 1.06 : 1) * (p.slip > 0.4 ? 1.035 : 1);
+    const top = MAX * p.perf.top * (1 - wet * 0.04) * (p.drs ? 1.06 : 1) * (p.slip > 0.4 ? 1.035 : 1) * (1 - 0.05 * (1 - p.tyre));
+    wearTyres(p, dt, 0.6 * Math.abs(p.steerV));
     if (brake) p.speed -= BRAKE * p.perf.brake * dt;
     else if (gas) p.speed += ACCEL * p.perf.accel * (1.25 - pct * 0.6) * dt * (p.speed < top ? 1 : 0);
     else p.speed += DECEL * dt;
@@ -582,8 +607,10 @@ const ApexRace = (() => {
     const i = idxAt(c.dist);
     updateDrs(c, i, ctl.brake);
     if (state === 'lights') return;
+    if (c.pitT > 0) { c.pitT -= dt; c.speed = 0; return; }
     const pct = c.speed / MAX;
-    const top = MAX * c.perf.top * Math.min(c.skill, 1.02) * (1 - wet * 0.04) * (c.drs ? 1.06 : 1) * (c.slip > 0.4 ? 1.035 : 1);
+    wearTyres(c, dt, 0.3);
+    const top = MAX * c.perf.top * Math.min(c.skill, 1.02) * (1 - wet * 0.04) * (1 - 0.07 * (1 - c.tyre)) * (c.drs ? 1.06 : 1) * (c.slip > 0.4 ? 1.035 : 1);
     const punch = 1 + 0.035 * (D.LEVELS[cfg.level ?? 1].ai - 1);
     if (ctl.brake) c.speed -= BRAKE * c.perf.brake * dt;
     else if (ctl.gas) c.speed += ACCEL * c.perf.accel * punch * (1.25 - pct * 0.6) * dt;
@@ -723,6 +750,7 @@ const ApexRace = (() => {
     }
     c.lapStart = raceT;
     c.lapsDone = lapsNow;
+    if (tyresOn() && lapsNow < laps && (c.you ? c.pitReq : c.tyre < 0.3 && laps - lapsNow >= 1)) pitStop(c);
     c.clean = true;
     if (c.you) {
       c.ghostRec = [];
@@ -1430,6 +1458,7 @@ const ApexRace = (() => {
     const behind = cars.some(o => o !== player && player.dist - o.dist > 0 && player.dist - o.dist < Math.max(player.speed, MAX * 0.3) * 0.6);
     const zone = segAt(player.dist).drs;
     ind('SLIPSTREAM', player.slip > 0.4, '#ffffff', 12);
+    if (tyresOn()) ind(`TYRES ${Math.round(player.tyre * 100)}%${player.pitReq ? ' · PIT' : ''}`, true, player.pitReq ? '#3ddc84' : player.tyre < 0.25 ? '#ff5d5d' : player.tyre < 0.5 ? '#ffc53d' : '#ffffff', 360);
     ind('DRS', player.drs || zone, player.drs ? '#3ddc84' : '#ffc53d', 128);
     ind(looking ? 'LOOKING' : 'REAR', behind || looking, '#ff5d5d', 244);
 

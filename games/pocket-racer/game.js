@@ -200,7 +200,7 @@
   let net = null;   // online race: { conn, host, names, skin, want, sendT, target, targetAt, lag, wins, mine, theirs }
   let raceOnline = false; // stays set if the opponent leaves mid-race, so it never scores as solo
   const online = () => raceOnline;
-  const keys = { up: false, down: false, left: false, right: false, boost: false };
+  const keys = { up: false, down: false, left: false, right: false, boost: false, item: false };
   let touchGas = false, lastTouch = false;
   // Launch: press the throttle in the last 0.4s before GO (or just after) for a short boost.
   // Holding it from the start of the countdown gets you away normally, with no bonus.
@@ -300,6 +300,7 @@
     drift = { total: 0, pending: 0, mult: 1, t: 0, best: 0, wipe: 0 };
     comebackGained = 0;
     pieces = scene.pieces || [];
+    setupItems(opts);
     cps = pieces.filter(pc => pc.k === 'cp');
     cpHit = -1;
     shake = 0;
@@ -677,6 +678,141 @@
     }
   }
 
+  // ---------- Item boxes (races against rivals) ----------
+  // Drive through a box to pick up an item, Space (or the item button) uses it:
+  //   oil: drops a slick behind you, a car that hits it spins out · surge: refills the boost tank
+  //   and gives a burst · shield: for a few seconds a slick can't touch you.
+  // Rivals pick them up and use them too. Using any item voids records, like boost does.
+  const ITEM_MODES = ['quick', 'knockout', 'comeback', 'tournament'];
+  const ITEMS = { oil: { name: 'Oil slick', color: '#2b2f3a' }, surge: { name: 'Surge', color: '#ffb347' }, shield: { name: 'Shield', color: '#5ef0ff' } };
+  let boxes = [], slicks = [], held = null, itemWas = false;
+
+  function setupItems(opts) {
+    boxes = []; slicks = []; held = null; itemWas = false;
+    for (const c of cars) { c.item = null; c.itemT = 0; c.shield = 0; c.spin = 0; }
+    if (!ITEM_MODES.includes(mode) || opts.vs || mode === 'demo') return;
+    for (const f of [0.14, 0.38, 0.6, 0.83]) {
+      const i = Math.floor(N * f), p = path[i];
+      for (const side of [-1, 1]) boxes.push({ x: p.x + Math.cos(p.a + Math.PI / 2) * side * 15, y: p.y + Math.sin(p.a + Math.PI / 2) * side * 15, t: 0 });
+    }
+  }
+
+  function pickItem(car) {
+    // Whoever is further back gets better items.
+    const back = cars.filter(o => o.dist > car.dist).length / Math.max(1, cars.length - 1);
+    const r = Math.random();
+    return r < 0.3 + back * 0.1 ? 'oil' : r < 0.62 ? 'shield' : 'surge';
+  }
+
+  function updateItems(dt) {
+    for (const b of boxes) b.t = Math.max(0, b.t - dt);
+    for (const s of slicks) { s.t -= dt; s.age += dt; }
+    slicks = slicks.filter(s => s.t > 0);
+    for (const car of cars) {
+      if (car.eliminated || car.finished !== null || car.remote) continue;
+      car.shield = Math.max(0, car.shield - dt);
+      car.spin = Math.max(0, car.spin - dt);
+      car.itemT -= dt;
+      if (car.air > 0) continue;
+      for (const b of boxes) {
+        if (b.t > 0 || Math.hypot(b.x - car.x, b.y - car.y) > 22) continue;
+        const mine = car === player && !car.ai;
+        if (mine ? held : car.item) continue;
+        b.t = 6;
+        const it = pickItem(car);
+        if (mine) {
+          held = it;
+          raceBoostUsed = true;
+          lapBoostUsed = true;
+          Arcade.tone({ freq: 500, to: 900, dur: 0.12, type: 'triangle', vol: 0.05 });
+        } else { car.item = it; car.itemT = Arcade.rand(1.5, 4); }
+      }
+      for (const s of slicks) {
+        if (Math.hypot(s.x - car.x, s.y - car.y) > 17 || (s.owner === car && s.age < 1.2)) continue;
+        s.t = 0;
+        if (car.shield > 0) { car.shield = 0; if (car === player) banner('SHIELDED'); continue; }
+        car.spin = 0.75;
+        car.spinDir = Math.random() < 0.5 ? -1 : 1;
+        car.v *= 0.45;
+        puff(car, 10, '#222', 30);
+        if (car === player && mode !== 'demo') { shake = Math.max(shake, 0.3); banner('SPUN OUT'); Arcade.tone({ freq: 380, to: 90, dur: 0.4, type: 'sawtooth', vol: 0.05 }); }
+      }
+    }
+  }
+
+  function applyItem(car, it) {
+    if (it === 'oil') slicks.push({ x: car.x - Math.cos(car.a) * 26, y: car.y - Math.sin(car.a) * 26, t: 14, age: 0, owner: car });
+    else if (it === 'surge') { car.padT = 1.2; if (car === player) { boost = 1; for (let i = 0; i < 8; i++) boostFlame(); Arcade.tone({ freq: 300, to: 900, dur: 0.22, type: 'sawtooth', vol: 0.045 }); } }
+    else if (it === 'shield') car.shield = 8;
+  }
+
+  function useItem() {
+    if (!held || state !== 'playing' || countdown > 0 || player.finished !== null) return;
+    applyItem(player, held);
+    held = null;
+  }
+
+  function aiItems(car) {
+    if (!car.item || car.itemT > 0 || car.finished !== null) return;
+    const it = car.item;
+    if (it === 'oil' && !cars.some(o => o !== car && o.dist < car.dist && car.dist - o.dist < 40 && car.dist - o.dist > 4)) return;
+    if (it === 'surge' && car.v < 200) return;
+    applyItem(car, it);
+    car.item = null;
+  }
+
+  function drawItems(now) {
+    for (const s of slicks) {
+      ctx.fillStyle = `rgba(14,16,22,${Math.min(0.85, s.t / 3)})`;
+      ctx.beginPath(); ctx.ellipse(s.x, s.y, 15, 11, 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(120,150,255,0.25)';
+      ctx.beginPath(); ctx.ellipse(s.x - 3, s.y - 2, 6, 3, 0.4, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const b of boxes) {
+      if (b.t > 0) continue;
+      const k = Math.sin(now * 3 + b.x);
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(now * 1.5);
+      ctx.scale(1 + k * 0.08, 1 + k * 0.08);
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = '#ff8a1f';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(-8, -8, 16, 16, 4); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#ff8a1f';
+      ctx.font = '800 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', b.x, b.y + 4);
+    }
+    for (const car of cars) {
+      if (car.shield > 0) {
+        ctx.strokeStyle = `rgba(94,240,255,${car.shield < 2 ? 0.3 + 0.3 * Math.sin(now * 20) : 0.7})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(car.x, car.y, 17, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+  }
+
+  function drawHeldItem() {
+    if (!ITEM_MODES.includes(mode) || !boxes.length || state === 'menu') return;
+    const text = held ? `${ITEMS[held].name} · Space` : 'No item';
+    const k = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);   // draw at screen size
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `700 ${Math.round(15 * k)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    const h = 32 * k, w = ctx.measureText(text).width + 44 * k, x = canvas.width / 2, y = canvas.height - 30 * k;
+    ctx.fillStyle = 'rgba(10,12,18,0.75)';
+    ctx.beginPath(); ctx.roundRect(x - w / 2, y - h / 2, w, h, 9 * k); ctx.fill();
+    ctx.fillStyle = held ? ITEMS[held].color : '#555b68';
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.arc(x - w / 2 + 18 * k, y, 7 * k, 0, Math.PI * 2); ctx.fill(); if (held) ctx.stroke();
+    ctx.fillStyle = held ? '#fff' : '#8d94a1';
+    ctx.fillText(text, x + 10 * k, y + 5 * k);
+    ctx.restore();
+  }
+
   function launch() {
     if (mode === 'demo' || mode === 'trial' || mode === 'drift' || player.ai) return;
     player.padT = 1.1;
@@ -712,6 +848,9 @@
     }
     updateDraft(dt);
     updateLights();
+    if (keys.item && !itemWas) useItem();
+    itemWas = keys.item;
+    if (boxes.length) updateItems(dt);
 
     for (const car of cars) {
       if (car.remote) { followRemote(car, dt); effects(car, dt); continue; }
@@ -738,8 +877,10 @@
       }
       const from = car.dist;
       if (car.air > 0) airMove(car, dt);
+      else if (car.spin > 0) { car.a += (car.spinDir || 1) * dt * 12; drive(car, dt, false, false, 0, false); }
       else drive(car, dt, input.gas, input.brake, input.steer, useBoost);
       if (pieces.length) hitPieces(car, from);
+      if (car !== player || car.ai) aiItems(car);
       effects(car, dt);
       if (useBoost && car === player) boostFlame();
       const lap = Math.floor(car.dist / N);
@@ -1052,6 +1193,7 @@
     const racingNow = state !== 'menu';
     const now = performance.now() / 1000;
     if (pieces.length) drawPadGlow(now);
+    if (boxes.length || slicks.length) drawItems(now);
     const g = racingNow ? ghostAt(ghostClock()) : null;
     if (g) drawGhost(g, now);
 
@@ -1062,6 +1204,8 @@
       drawRacer(car, { steer: car.steer, brake: car.braking, boost: car.aiBoost || car.padT > 0, alpha: car.eliminated ? 0.2 : over ? 0.5 : 1 });
     }
     if (mode !== 'demo') drawRacer(player, { steer: player.steer, brake: player.braking, boost: boosting || player.padT > 0 });
+
+    drawHeldItem();
 
     // Labels: ghost, the online opponent, and an arrow over you on the grid.
     ctx.textAlign = 'center';
@@ -3784,10 +3928,12 @@
       if (state === 'playing') e.preventDefault();
     }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyX') keys.boost = true;
+    if (e.code === 'Space' && state === 'playing') { keys.item = true; e.preventDefault(); }
   });
   window.addEventListener('keyup', e => {
     if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false;
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyX') keys.boost = false;
+    if (e.code === 'Space') keys.item = false;
   });
 
   // On touch screens the car accelerates on its own; you steer and brake.
